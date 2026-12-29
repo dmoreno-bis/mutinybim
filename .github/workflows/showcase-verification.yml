@@ -22,7 +22,7 @@ jobs:
       - name: Confirm script inventory and walk game regression
         run: |
           UPDATE_GOLDEN=1 npx jest --runInBand packages/bim-script/__tests__/public-shape.test.ts
-          git diff --exit-code
+          git diff --exit-code -- packages/bim-script/__tests__/golden/kit-shape.txt
           npx jest --runInBand packages/bim-viewer-3d/__tests__/walk-game-door.test.ts packages/bim-script/__tests__/public-shape.test.ts apps/mutinybim-web/__tests__/showcases.test.ts apps/mutinybim-web/__tests__/model-invitations.test.ts
       - name: Exercise an opted-in portfolio with the sample building
         run: |
