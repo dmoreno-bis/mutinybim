@@ -137,7 +137,6 @@ export function WalkMap({ viewer }: { viewer: ModelViewer3D }) {
   if (!frame) return null
   const { room, building } = locate(frame.at)
   const view = mapWindow(frame.at, building, plan?.bounds, zoom)
-  const overview = zoom === 'building' || zoom === 'floor'
   const control = (label: string, next: MapZoom | null, Icon: typeof Plus) => (
     <Button variant="ghost" size="icon" title={label} aria-label={label} disabled={next === null}
       className="pointer-events-auto rounded-full border-(--mutiny-paper)/35 bg-(--mutiny-paper-text) text-(--mutiny-paper) shadow-md hover:bg-(--mutiny-accent) hover:text-(--mutiny-accent-foreground) pointer-coarse:size-9"
@@ -158,7 +157,7 @@ export function WalkMap({ viewer }: { viewer: ModelViewer3D }) {
         <div role="group" aria-label="Map zoom" className="flex flex-col gap-1.5">
           {control('Zoom in', view.closer, Plus)}
           {control('Zoom out', view.wider, Minus)}
-          {plan && (overview ? control('Follow my position', 'nearby', LocateFixed) : control('Fit building', 'building', Scan))}
+          {plan && (view.following ? control('Fit building', 'building', Scan) : control('Follow my position', 'nearby', LocateFixed))}
         </div>
       </div>
     </div>

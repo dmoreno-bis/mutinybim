@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import type { ModelViewer3D, WalkMapFrame } from '@permitzip/bim-viewer-3d'
 import { WalkMap } from '../src/editor/walk/WalkMap'
 
@@ -14,4 +14,31 @@ test('changing viewers clears the old plan and people before another frame arriv
   rerender(<WalkMap viewer={second} />)
   expect(stop).toHaveBeenCalledTimes(1)
   expect(screen.queryByRole('img')).toBeNull()
+})
+
+test('a zoom that fits the new floor offers Follow immediately and keeps following on tiny floors', () => {
+  let publish = (_frame: WalkMapFrame) => undefined as void
+  const viewer = { onWalkMap: (cb: typeof publish) => { publish = cb } } as unknown as ModelViewer3D
+  render(<WalkMap viewer={viewer} />)
+  const floor = (width: number, height: number) => {
+    const plan = { name: 'Level', elevationMm: 0, bounds: { minX: 0, minY: 0, maxX: width, maxY: height }, floors: [], rooms: [], walls: [] }
+    act(() => publish({ at: { x: 0, y: 0, z: 0 }, plan, heading: 0, others: [] }))
+  }
+  const position = () => screen.getByTestId('walk-map-you').getAttribute('transform')
+  const centered = 'translate(0 0) rotate(0)'
+  floor(80000, 60000)
+  fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }))
+  expect(position()).toBe(centered)
+  expect(screen.getByRole('button', { name: 'Fit building' })).toBeEnabled()
+  floor(12000, 9000)
+  expect(position()).not.toBe(centered)
+  expect(screen.getByRole('button', { name: 'Zoom out' })).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: 'Follow my position' }))
+  expect(position()).toBe(centered)
+  floor(2000, 1000)
+  expect(position()).toBe(centered)
+  fireEvent.click(screen.getByRole('button', { name: 'Fit building' }))
+  expect(position()).not.toBe(centered)
+  fireEvent.click(screen.getByRole('button', { name: 'Follow my position' }))
+  expect(position()).toBe(centered)
 })
