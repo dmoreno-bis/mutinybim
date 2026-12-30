@@ -190,7 +190,7 @@ describe("Phase 3 (#318) Exterior Site Photometrics (Electrical Pack)", () => {
       .toEqual(expect.arrayContaining(["POLE", "19.7'"]));
   });
 
-  test("high wall fixtures on opposite faces and slab edges use their mounting side, never height alone", () => {
+  test.each(["Sample product", "Wall sconce", "Wall pack"])("high wall fixtures on opposite faces and slab edges use their mounting side, never height alone (%s)", (familyName) => {
     const lamp = (partId: string, elementId: string, side: 1 | -1, faceOffsetMm: number): Command => ({
       type: "place_part", partId, typeId: "wall-product", mark: partId, levelId: "L1", offsetMm: 6000,
       position: pt(0, 0), host: { kind: "wall_face", elementId, stationMm: 3000, side, faceOffsetMm },
@@ -198,7 +198,7 @@ describe("Phase 3 (#318) Exterior Site Photometrics (Electrical Pack)", () => {
     const model = runCmds(exteriorLightingModel(80, 30), [
       { type: "delete_elements", ids: ["lp-1"], policy: "disconnect" },
       { type: "save_part_types", types: [{ typeId: "wall-product", definition: {
-        familyName: "Sample product", typeName: "A1", category: "lighting_fixture", hosting: "wall_face",
+        familyName, typeName: "A1", category: "lighting_fixture", hosting: "wall_face",
         typeParams: [], typeValues: {}, instanceParams: [], connectors: [], tagFields: ["mark"],
         geometry: [{ kind: "box", center: [0, 50, 0], size: [180, 100, 150] }],
         symbol: [{ kind: "circle", center: [0, 0], radius: 80 }], source: { kind: "builtin", libraryVersion: "test" },

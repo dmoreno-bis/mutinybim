@@ -296,10 +296,12 @@ function exteriorEntry(model: ModelState, lum: PlacedLuminaire, buildingOutlines
   const pole = /\b(pole|area\s*light|site_area_pole|site\s*light|parking|shoebox)\b/.test(text);
   const bollard = /\bbollard\b/.test(text);
   const named = /\b(exterior|wall\s*pack|sconce|flood|site)\b/.test(text) && !/\bexit\b/.test(text);
-  if (!lum.site && !pole && !bollard && !named) {
+  const onFace = part.host?.kind === "wall_face" || part.host?.kind === "linked_wall_face";
+  // A product label cannot put a wall fixture outside when its modeled
+  // face points indoors. Keep explicit site designations authoritative.
+  if (!lum.site && ((onFace && buildingOutlines.length > 0) || (!pole && !bollard && !named))) {
     // Local +Y faces out of the host. Probe 1 mm into that side so a
     // fixture exactly on a slab edge is independent of polygon winding.
-    const onFace = part.host?.kind === "wall_face" || part.host?.kind === "linked_wall_face";
     const point = onFace ? { x: lum.xMm - lum.sinRot, y: lum.yMm + lum.cosRot } : part.position;
     if (!buildingOutlines.length || buildingOutlines.some(poly => pointInPoly(point, poly))) return null;
   }
