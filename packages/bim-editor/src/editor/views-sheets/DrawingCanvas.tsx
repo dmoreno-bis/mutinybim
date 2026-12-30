@@ -2007,7 +2007,7 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
             y: edge === 'bottom' ? start.height ?? start.contentHeight : 0,
           })
           const axis = (edge === 'bottom') === (start.rotation % 180 === 0) ? 'y' : 'x'
-          const snap = snapSheetAxis(grid, axis, [grip[axis]], delta[axis], snapReach)
+          const snap = delta[axis] === 0 ? null : snapSheetAxis(grid, axis, [grip[axis]], delta[axis], snapReach)
           if (snap !== null) {
             delta[axis] = snap
             exact = true
@@ -5371,6 +5371,9 @@ function resizeFrame(start: NoteFrame, edge: NoteEdge, d: Vec2, exact = false): 
   // ARCH D clear margins can fall between the usual 0.1 mm increments.
   const size = (mm: number) => exact ? mm : Math.round(mm * 10) / 10
   const local = paperToBox({ rotation: start.rotation, origin: { x: 0, y: 0 } }, d)
+  // Only motion across the edge changes its size. Sliding along it must
+  // preserve a precise width and leave an automatic height automatic.
+  if (Math.abs(edge === 'bottom' ? local.y : local.x) < 1e-8) return start
   const min = NOTE_LIMITS.minWidthMm
   if (edge === 'right') return { ...start, width: Math.max(min, size(start.width + local.x)) }
   if (edge === 'left') {
