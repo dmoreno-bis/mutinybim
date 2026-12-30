@@ -70,3 +70,17 @@ test('a wide zoom carried onto a smaller floor still fits the far corner', () =>
   expect(Math.hypot(far.x, far.y)).toBeCloseTo(90)
   expect(mapWindow(edge, floor, floor, view.closer!).project(edge)).toEqual({ x: 0, y: 0 })
 })
+
+test('Fit building isolates a second building across a small courtyard without hiding the site', () => {
+  const slab = (x: number) => [{ x, y: 0 }, { x: x + 12000, y: 0 }, { x: x + 12000, y: 8000 }, { x, y: 8000 }]
+  const site = { minX: 0, minY: 0, maxX: 92000, maxY: 8000 }
+  const plan = { bounds: site, name: 'Ground', elevationMm: 0, floors: [slab(0), slab(80000)], walls: [], rooms: [] }
+  const locate = mapIndex(plan)
+  const here = { x: 82000, y: 1000 }
+  const fit = mapWindow(here, locate(here).building, site, 'building')
+  expect(fit.project({ x: 86000, y: 4000 })).toEqual({ x: 0, y: 0 })
+  expect(fit.wider).not.toBeNull()
+  expect(locate({ x: 45000, y: 3000 }).building).toBe(site)
+  // Adjacent floor panels in the same building still fit together.
+  expect(mapIndex({ ...plan, floors: [slab(0), slab(12000)], bounds: { ...site, maxX: 24000 } })({ x: 100, y: 100 }).building?.maxX).toBe(24000)
+})
