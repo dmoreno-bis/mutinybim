@@ -30,6 +30,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.siteDiagnostics`](#civilsitediagnostics): Reads storm pipe cover depths against grading surfaces and 3D utility crossing clearances (`civil.site_diagnostics`).
 - [`civil.utilityGroundProfile`](#civilutilitygroundprofile): Samples one grading surface above 1 to 16 straight pipes (`civil.utility_ground_profile`): at even stations, at most `spacing` apart with both ends included, it gives ground (null where the surface has no face), crown, invert and cover, plus how many stations had ground.
 - [`civil.reviewCadUtilityRevision`](#civilreviewcadutilityrevision): Compares saved straight site pipes with a revised CAD utility survey (`civil.cad_utility_revision`).
+- [`civil.regradeToCadSurvey`](#civilregradetocadsurvey): Re-grades one saved straight site pipe to its line in a linked CAD survey (`civil.cad_survey_regrade`, then `routes.slope`).
 - [`civil.placeInletChart`](#civilplaceinletchart): Places a live printable FHWA HEC-22 Inlet Capacity Curve chart (`civil.inlet_capacity_curve`) onto a sheet.
 - [`civil.fireFlow`](#civilfireflow): ISO/IFC Appendix B fire flow, duration & storage (`civil.fire_flow`).
 - [`civil.utilityDemand`](#civilutilitydemand): Potable water & Harmon sanitary GPD/GPM demand (`civil.utility_demand`).
@@ -38,7 +39,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.siteUtilities`](#civilsiteutilities): Reads site utility pipes, appurtenances, cover, separation & handoffs (`civil.site_utilities`).
 - [`civil.layoutStorm`](#civillayoutstorm): Design a pitched storm network at any bearing with per-connector inverts, a catch basin sump and orifice plate, manhole, tee, storage chamber and outfall.
 - [`civil.importLandXmlPipeNetworks`](#civilimportlandxmlpipenetworks): Imports LandXML 1.2 `<PipeNetworks>` & `<Alignments>` (`civil.import_landxml_pipe_networks`).
-- [`civil.exportLandXml`](#civilexportlandxml): Exports civil pipe networks, surfaces & alignments to LandXML 1.2 (`civil.export_landxml`).
+- [`civil.exportLandXml`](#civilexportlandxml): Exports civil pipe networks, surfaces & alignments to LandXML 1.2 text inside the script (`civil.export_landxml`).
+- [`civil.exportLandXmlFile`](#civilexportlandxmlfile): Queues a downloadable LandXML 1.2 `.xml` file export (`target: "landxml"` on `EXPORT_TARGET_POINT`) written by the host from the saved model and returned in `exported_files`.
 - [`civil.plant`](#civilplant): Places a built-in planting part: royal, sabal (cabbage), foxtail or Medjool date palm (trunkHeight, frondLength), clipped hedge (length, width, plantHeight), clumping ornamental grass or tropical broadleaf shrub (plantHeight).
 - [`civil.plantList`](#civilplantlist): Counts the plants placed in the model by key, botanical and common name, size and container, with the ids of the plants behind each count and the beds they stand in.
 - [`civil.plantingLayout`](#civilplantinglayout): Fills one planting bed (a zone whose purpose is civil.landscape_bed, or a slab such as civil.groundcover) with one plant, or a mix of several, at the spacing, edge setback and square or triangular pattern you give, clear of the bed's holes and any exclusions. scatter: { distance, seed } moves each plant off the grid by up to that distance (at most a quarter of the spacing), the same way every time for one seed, with the same places and setback; neighbours are then at least the spacing less twice the distance apart.
@@ -826,6 +828,36 @@ export default defineScript({
 
 </details>
 
+## civil.regradeToCadSurvey
+
+Re-grades one saved straight site pipe to its line in a linked CAD survey (`civil.cad_survey_regrade`, then `routes.slope`). The binding is the one `civil.reviewCadUtilityRevision` reads: one layer with one 3D line, and what its height marks. The end whose surveyed invert is within `tolerance` (default 3 mm) of the saved one keeps its height; the other end moves to the surveyed invert, and what is joined beyond it follows as `routes.slope` moves it. Plan position is kept. It refuses in words, changing nothing, when both ends moved, the survey drains the other way or is level, the line sits further than `planTolerance` (default 100 mm) from the pipe in plan, the pipe has recorded inverts, or the review would not read the line. `state: "matches"` with no graded pieces when the pipe already matches. One pipe per call: preview it, then apply. See the cad-survey-regrade example.
+
+```ts
+regradeToCadSurvey(ctx: ScriptContext, spec: CivilCadSurveyRegradeSpec): CivilCadSurveyRegrade
+```
+
+Topics: civil, utility, survey, cad, dxf, revision, regrade, re-grade, slope, pipe, invert, sewer
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["run_segment", "drawing_underlay"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Survey datum", elevation: units.m(0) });
+    const run = routes.along(ctx, { level, domain: "pipe", size: routes.pipe(units.in(8), "pvc"), system: { id: "san-1", kind: "sanitary", name: "Sanitary" }, height: units.m(3.5), slope: { rise: units.m(0.02), per: units.m(1) }, flow: "with_points", points: [{ x: units.m(1), y: units.m(1) }, { x: units.m(11), y: units.m(1) }] });
+    const after = documents.linkCad(ctx, { name: "survey-rev-b.dxf", format: "dxf", cadUnit: "m", host: { kind: "level", level }, vectors: { cadUnit: "m" as const, layers: [{ name: "SAN-1" }], segments: [], segments3d: [[1, 1, 3.39, 11, 1, 3.15, 0] as const], bounds: { minX: 1, minY: 1, maxX: 11, maxY: 1 } } });
+    const r = civil.regradeToCadSurvey(ctx, { drawing: after, unit: "m", segment: run.segment(1), layer: "SAN-1", z: "invert" });
+    ctx.report("SAN-1 re-graded", { hold: r.state === "regrade" ? r.hold : null, target: r.state === "regrade" ? r.targetInvertsMm : r.savedInvertsMm, graded: r.graded });
+  },
+});
+```
+
+</details>
+
 ## civil.placeInletChart
 
 Places a live printable FHWA HEC-22 Inlet Capacity Curve chart (`civil.inlet_capacity_curve`) onto a sheet.
@@ -1054,7 +1086,7 @@ export default defineScript({
 
 ## civil.exportLandXml
 
-Exports civil pipe networks, surfaces & alignments to LandXML 1.2 (`civil.export_landxml`).
+Exports civil pipe networks, surfaces & alignments to LandXML 1.2 text inside the script (`civil.export_landxml`). For a downloadable `.xml` file written by the host from the saved model without `ctx.report` size limits, use `civil.exportLandXmlFile` (or `documents.exportModel` with `format: "landxml"`).
 
 ```ts
 exportLandXml(ctx: ScriptContext, options?: CivilExportLandXmlSpec): unknown
@@ -1073,6 +1105,34 @@ export default defineScript({
   run(ctx) {
     const out = civil.exportLandXml(ctx, { linearUnit: "foot", includeSurfaces: true });
     ctx.report("LandXML export", out);
+  },
+});
+```
+
+</details>
+
+## civil.exportLandXmlFile
+
+Queues a downloadable LandXML 1.2 `.xml` file export (`target: "landxml"` on `EXPORT_TARGET_POINT`) written by the host from the saved model and returned in `exported_files`. Reports surface, pipe, structure, and alignment counts without depending on the script's `reads` slice or overflowing `ctx.report`. See export-landxml.
+
+```ts
+exportLandXmlFile(ctx: ScriptContext, spec?: CivilExportLandXmlFileSpec): ScriptExportRequest
+```
+
+Topics: civil, landxml, export, file export, civil 3d, pipe network, surface, alignment, exported_files
+
+Search phrases: export landxml file for civil 3d, download landxml surfaces and pipes, save landxml export
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    civil.exportLandXmlFile(ctx, { linearUnit: "foot", includeSurfaces: true, includeAlignments: true, fileName: "site-export.xml" });
   },
 });
 ```

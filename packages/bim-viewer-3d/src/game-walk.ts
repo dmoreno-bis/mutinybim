@@ -6,7 +6,7 @@ import { standsAcross, supportAcross } from "./footing";
 import { placeOfHit } from "./solid-batch";
 import type { HandHold } from "./walk-grip";
 import { clearAhead, findHold, findLeanBeyond, findLedge, GUARD_M, handhold, HOLD_DISTANCE_M, holds, ledgeHold, roomNear, roomOf, type Climbable, type Climber, type HandRange, type Hold, type Leans, type Ledge, type Standing } from "./walk-climb";
-import { KEY_TILT_RADPS, KEY_TURN_RADPS, WALK_SPEED_WHEEL_LOG_STEP } from "./walk";
+import { KEY_TILT_RADPS, KEY_TURN_RADPS, onWalkFocusLost, WALK_SPEED_WHEEL_LOG_STEP } from "./walk";
 import { arrowsBelongTo, GAME_WALK_ACTIONS, isTyping, lookKeyOf, walkKeyOf, type LookKey, type WalkKey } from "./walk-keys";
 import { wheelMagnification, WheelSourceTracker, WHEEL_STREAM_GAP_MS } from "./wheel-zoom";
 import type { CameraModeClaim } from "./viewer";
@@ -474,7 +474,10 @@ export class GameWalkController {
   private active = false;
   private pointerLocked = false;
   private crouched = false;
-  private sprinting = false;
+  private readonly sprintKeys = new Set<string>();
+  private get sprinting(): boolean {
+    return this.sprintKeys.size > 0 && this.config.abilities.sprint;
+  }
   private flying = false;
   private airborne = false;
   private verticalSpeed = 0;
@@ -532,6 +535,8 @@ export class GameWalkController {
   private eyeSpeed = 0;
   private readonly velocity = new THREE.Vector3();
   private readonly heldKeys = new Set<WalkKey>();
+  /** A direction pressed since the last movement slice. A whole tap can fall between slow frames. */
+  private readonly freshKeys = new Set<WalkKey>();
 
   private readonly scratchEuler = new THREE.Euler(0, 0, 0, "YXZ");
   private readonly scratchForward = new THREE.Vector3();
@@ -569,7 +574,10 @@ export class GameWalkController {
   /** Walk in another body from here on, without ending the walk. Whoever was flying and no longer may falls to the floor. */
   setBody(config?: Partial<GameWalkConfig>): void {
     this.config = { ...DEFAULT_GAME_WALK_CONFIG, ...config };
-    if (!this.flying || this.config.abilities.fly) return;
+    if (this.config.abilities.fly) return;
+    this.lastSpaceAt = -Infinity;
+    this.dropLift();
+    if (!this.flying) return;
     this.flying = false;
     this.verticalSpeed = 0;
     this.onFlight?.(false);
@@ -585,9 +593,9 @@ export class GameWalkController {
     this.useKeyTaken = taken;
   }
 
-  /** This person is moving themselves: a direction, jump or fly key is down. */
+  /** This person is moving themselves: a key is held or a short tap is waiting for its first step. */
   isSteering(): boolean {
-    return this.heldKeys.size > 0 || this.spaceHeld;
+    return this.heldKeys.size > 0 || this.freshKeys.size > 0 || this.spaceHeld;
   }
 
   /** Stand exactly where someone else stands, seeing what they see. Walking goes on from there once nobody calls this for a frame. */
@@ -982,12 +990,13 @@ export class GameWalkController {
     this.edge.set(0, 0);
     this.resetAir();
     this.crouched = false;
-    this.sprinting = false;
+    this.sprintKeys.clear();
     this.draggingLook = false;
     this.heldKeys.clear();
     this.stopKeyLook();
     this.velocity.set(0, 0, 0);
     this.sprintPace = 0;
+    this.widenView(camera, 0);
     this.eyeSpeed = 0;
     this.currentEyeHeight = this.config.eyeHeightM;
 
@@ -1048,6 +1057,7 @@ export class GameWalkController {
   }
 
   private resetAir(): void {
+    this.freshKeys.clear();
     this.verticalSpeed = 0;
     this.jumpSoon = 0;
     this.landing = false;
@@ -1081,7 +1091,7 @@ export class GameWalkController {
     if (this.riding) return;
     const { fly, jump } = this.config.abilities;
     const toggle = fly && at - this.lastSpaceAt <= DOUBLE_TAP_MS;
-    this.lastSpaceAt = toggle ? -Infinity : at;
+    this.lastSpaceAt = fly && !toggle ? at : -Infinity;
     if (this.climb && !toggle) {
       if ("hold" in this.climb) this.letGo();
       return;
@@ -1190,7 +1200,7 @@ export class GameWalkController {
     this.onFlight = null;
     this.heldKeys.clear();
     this.stopKeyLook();
-    this.sprinting = false;
+    this.sprintKeys.clear();
     this.draggingLook = false;
     this.grip = null;
     this.velocity.set(0, 0, 0);
@@ -1318,10 +1328,13 @@ export class GameWalkController {
     this.scratchRight.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
 
     this.scratchDesiredVel.set(0, lift, 0);
-    if (this.heldKeys.has("forward")) this.scratchDesiredVel.add(this.scratchForward);
-    if (this.heldKeys.has("back")) this.scratchDesiredVel.sub(this.scratchForward);
-    if (this.heldKeys.has("right")) this.scratchDesiredVel.add(this.scratchRight);
-    if (this.heldKeys.has("left")) this.scratchDesiredVel.sub(this.scratchRight);
+    // Give a missed tap one normal collision-checked slice, never a whole slow frame.
+    const { heldKeys, freshKeys } = this;
+    if (heldKeys.has("forward") || freshKeys.has("forward")) this.scratchDesiredVel.add(this.scratchForward);
+    if (heldKeys.has("back") || freshKeys.has("back")) this.scratchDesiredVel.sub(this.scratchForward);
+    if (heldKeys.has("right") || freshKeys.has("right")) this.scratchDesiredVel.add(this.scratchRight);
+    if (heldKeys.has("left") || freshKeys.has("left")) this.scratchDesiredVel.sub(this.scratchRight);
+    if (this.freshKeys.size) this.freshKeys.clear();
 
     const stoop = this.flying ? 0 : this.stoop();
     const sprinting = this.sprinting && (this.flying || !this.crouched) && stoop < 0.1 && this.scratchDesiredVel.lengthSq() > 0;
@@ -1753,13 +1766,13 @@ export class GameWalkController {
         if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
         if (e.target instanceof Element && e.target.closest('[role="slider"]')) return;
         if (e.code === GAME_WALK_ACTIONS.jump) {
-          if (e.target instanceof Element && e.target.closest('button, a[href], summary, [role="button"], [role="checkbox"], [role="switch"], [role="menuitem"]')) return;
+          if (e.target instanceof Element && e.target.closest('button, a[href], summary, [role="button"], [role="checkbox"], [role="switch"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="radio"], [role="tab"], [role="option"], [role="treeitem"], [role="listbox"], [role="tree"], [role="combobox"]')) return;
           e.preventDefault();
           if (!e.repeat) this.pressSpace(e.timeStamp);
           return;
         }
         if (GAME_WALK_ACTIONS.sprint.includes(e.code)) {
-          this.sprinting = this.config.abilities.sprint;
+          if (this.config.abilities.sprint) this.sprintKeys.add(e.code);
           return;
         }
         if (e.code === GAME_WALK_ACTIONS.crouch && !e.repeat) {
@@ -1780,6 +1793,7 @@ export class GameWalkController {
         if (dir === "up" && !this.heldKeys.has("up") && (e.repeat || this.useKeyTaken?.())) return;
         if (dir) {
           e.preventDefault();
+          if (!e.repeat && !this.riding && dir !== "up" && dir !== "down") this.freshKeys.add(dir);
           this.holdDirection(dir, true);
         }
       };
@@ -1788,7 +1802,7 @@ export class GameWalkController {
         if (!this.active) return;
         if (e.code === GAME_WALK_ACTIONS.jump) this.spaceHeld = false;
         if (GAME_WALK_ACTIONS.sprint.includes(e.code)) {
-          this.sprinting = false;
+          this.sprintKeys.delete(e.code);
           return;
         }
         const look = lookKeyOf(e.code);
@@ -1806,18 +1820,18 @@ export class GameWalkController {
         this.jumpSoon = 0;
         this.lastSpaceAt = -Infinity;
         this.heldKeys.clear();
+        this.freshKeys.clear();
         this.stopKeyLook();
-        this.sprinting = false;
+        this.sprintKeys.clear();
         this.draggingLook = false;
       };
 
       window.addEventListener("keydown", onKeyDown);
-      window.addEventListener("keyup", onKeyUp);
-      window.addEventListener("blur", onBlur);
+      window.addEventListener("keyup", onKeyUp, { capture: true });
+      this.cleanupListeners.push(onWalkFocusLost(window, onBlur));
       this.cleanupListeners.push(() => {
         window.removeEventListener("keydown", onKeyDown);
-        window.removeEventListener("keyup", onKeyUp);
-        window.removeEventListener("blur", onBlur);
+        window.removeEventListener("keyup", onKeyUp, { capture: true });
       });
     }
 
@@ -1852,8 +1866,8 @@ export class GameWalkController {
         }
       };
 
-      const onMouseUp = () => {
-        this.draggingLook = false;
+      const onMouseUp = (e: MouseEvent) => {
+        if (e.button === 0) this.draggingLook = false;
       };
 
       document.addEventListener("pointerlockchange", onPointerLockChange);

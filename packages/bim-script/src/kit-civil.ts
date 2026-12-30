@@ -3,12 +3,14 @@ import { compareMassing, massingCompareReadInput, massingFitReadInput, readMassi
 import { type RunResult } from "@permitzip/bim-calc";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
+import type { ScriptExportRequest } from "./output";
 import { building, equipment, type PlacedPart, type PlanPoint, type WallMountSpec } from "./kit-building";
 import { zoningEnvelope, type CivilZoningEnvelope, type CivilZoningEnvelopeSpec } from "./civil-zoning-envelope";
 import { PLANT_LIST_OPTIONS, type CivilPlantList, type CivilPlantListSpec } from "./civil-plant-list";
 import { SLOPE_TIE_IN_OPTIONS, type CivilSlopeTieIn, type CivilSlopeTieInSpec, type SlopeTieIn } from "./civil-slope-tie-in";
 import { plantingLayout, type CivilPlantingLayout, type CivilPlantingLayoutSpec } from "./civil-planting";
 import { documents } from "./kit-documents";
+import { routes } from "./kit-routes";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { lengthOptionIn, refuseExtraUnit } from "./length-option";
 import { levelOf } from "./levels";
@@ -198,6 +200,10 @@ export interface CivilGroundcoverSpec {
 }
 
 const SITE_PLACEMENT_KEYS = { level: true, at: true, rotationDeg: true, onSlab: true, mark: true, id: true } as const;
+const LAND_XML_FILE_OPTIONS = knownOptionKeys<CivilExportLandXmlFileSpec>({
+  linearUnit: true, includeSurfaces: true, includeAlignments: true, projectName: true,
+  diameterUnit: true, networkIds: true, fileName: true, label: true,
+});
 const STORM_DEPTH_OPTIONS = knownOptionKeys<NonNullable<CivilDesignStormSpec["depths"]>[number]>({ durationMin: true, depth: true });
 const DESIGN_STORM_OPTIONS = knownOptionKeys<CivilDesignStormSpec>({ durationMin: true, stepMin: true, returnPeriodYr: true, depths: true });
 const SWEPT_PATH_OPTIONS = knownOptionKeys<CivilSweptPathSpec>({
@@ -829,6 +835,17 @@ export interface CivilExportLandXmlSpec {
   readonly projectName?: string;
 }
 
+export interface CivilExportLandXmlFileSpec extends CivilExportLandXmlSpec {
+  /** Pipe diameter unit (`"inch"` default for imperial, `"millimeter"` default for metric). */
+  readonly diameterUnit?: "inch" | "millimeter" | "foot" | "meter";
+  /** Optional list of civil pipe network system IDs to include. */
+  readonly networkIds?: readonly string[];
+  /** Optional download file name (`.xml` appended if omitted). */
+  readonly fileName?: string;
+  /** Optional label shown in `exported_files`. */
+  readonly label?: string;
+}
+
 /** The civil plan graphics a floor/site plan draws (`view.props.civilSite`), as `civil.setSitePlanGraphics` sets them. */
 export const CIVIL_SITE_PLAN_MODES = ["off", "site_plan", "grading", "esc", "landscaping", "utilities", "photometrics"] as const;
 export type CivilSitePlanMode = (typeof CIVIL_SITE_PLAN_MODES)[number];
@@ -1018,6 +1035,65 @@ export interface CivilCadUtilityRevision {
 
 const CAD_REVISION_OPTIONS = knownOptionKeys<CivilCadUtilityRevisionSpec>({ before: true, after: true, surface: true, unit: true, bindings: true });
 const CAD_BINDING_OPTIONS = knownOptionKeys<CivilCadUtilityBinding>({ segment: true, layer: true, z: true });
+
+/** What `civil.regradeToCadSurvey` re-grades: one pipe, bound to one layer of one linked CAD survey. */
+export interface CivilCadSurveyRegradeSpec extends CivilCadUtilityBinding {
+  /** The linked DWG or DXF survey to grade to (`documents.linkCad` id), usually the later revision. */
+  readonly drawing: string;
+  /** The drawing's unit, stated, as for `civil.reviewCadUtilityRevision`. */
+  readonly unit: CivilCadUtilityRevisionSpec["unit"];
+  /** A surveyed end within this of the saved invert is the end held. Default 3 mm, at most 100 mm. */
+  readonly tolerance?: Measure;
+  /** How far in plan the surveyed line's ends may sit from the pipe's. Default 100 mm, at most 5 m. */
+  readonly planTolerance?: Measure;
+}
+
+interface CivilCadSurveyCompared {
+  readonly segment: string;
+  readonly layer: string;
+  readonly z: CivilCadUtilityBinding["z"];
+  readonly drawing: { readonly underlayId: string; readonly name: string; readonly version: number };
+  readonly unit: CivilCadUtilityRevisionSpec["unit"];
+  readonly toleranceMm: number;
+  readonly planToleranceMm: number;
+  /** [pipe start, pipe end], model elevations in mm. */
+  readonly savedInvertsMm: readonly [number, number];
+  readonly surveyInvertsMm: readonly [number, number];
+  /** Surveyed minus saved. */
+  readonly invertShiftMm: readonly [number, number];
+  readonly planShiftMm: readonly [number, number];
+  readonly reversed: boolean;
+  /** Rise over run from start to end. Negative falls towards the end. */
+  readonly savedSlope: number;
+  readonly surveySlope: number;
+  readonly message: string;
+}
+
+interface CivilCadSurveyRegradeStep {
+  /** The end whose surveyed invert already matches: it keeps its height. */
+  readonly hold: "start" | "end";
+  /** The end the pipe drains towards. */
+  readonly downstream: "start" | "end";
+  /** `routes.slope`'s `keep` for this hold. */
+  readonly keep: "downstream" | "upstream";
+  /** Fall over the saved plan length that lands the moving end on the surveyed invert. */
+  readonly fallMm: number;
+  readonly planLengthMm: number;
+  /** Inverts after the re-grade: the held end as saved, the moving end as surveyed. */
+  readonly targetInvertsMm: readonly [number, number];
+}
+
+/** What `civil.regradeToCadSurvey` did. `graded` lists the pieces `routes.slope` re-graded: none when the pipe already matches. */
+export type CivilCadSurveyRegrade =
+  | (CivilCadSurveyCompared & { readonly state: "matches"; readonly graded: readonly string[] })
+  | (CivilCadSurveyCompared & CivilCadSurveyRegradeStep & { readonly state: "regrade"; readonly graded: readonly string[] });
+
+type CadSurveyRegradePlan =
+  | { readonly state: "refused"; readonly reason: string; readonly message: string }
+  | (CivilCadSurveyCompared & { readonly state: "matches" })
+  | (CivilCadSurveyCompared & CivilCadSurveyRegradeStep & { readonly state: "regrade" });
+
+const CAD_REGRADE_OPTIONS = knownOptionKeys<CivilCadSurveyRegradeSpec>({ segment: true, layer: true, z: true, drawing: true, unit: true, tolerance: true, planTolerance: true });
 
 type SiteRuleBasis = { readonly id: string; readonly basis: string };
 export type CivilSiteConstraint = SiteRuleBasis & (
@@ -1776,6 +1852,47 @@ export const civil = {
     });
   },
 
+  /**
+   * Re-grades one saved straight site pipe to its line in a linked CAD survey (`civil.cad_survey_regrade`, then
+   * `routes.slope`). The binding is the one `civil.reviewCadUtilityRevision` reads: one layer with one 3D line, and what
+   * its height marks. The end whose surveyed invert is within `tolerance` of the saved one keeps its height; the other
+   * end moves to the surveyed invert, and what is joined beyond it follows as `routes.slope` moves it. Plan position is
+   * kept. It refuses in words, changing nothing, when both ends moved, the survey drains the other way or is level, the
+   * line sits further than `planTolerance` from the pipe in plan, the pipe has recorded inverts, or the review would not
+   * read the line. One pipe per call; preview it, then apply. Reads: `run_segment`, `drawing_underlay`, `levels`.
+   */
+  regradeToCadSurvey(ctx: ScriptContext, spec: CivilCadSurveyRegradeSpec): CivilCadSurveyRegrade {
+    const helper = "civil.regradeToCadSurvey";
+    assertKnownOptions(spec, CAD_REGRADE_OPTIONS, helper);
+    const plan = ctx.read<CadSurveyRegradePlan>("civil.cad_survey_regrade", {
+      drawingId: spec.drawing,
+      ...(spec.unit === undefined ? {} : { unit: spec.unit }),
+      segmentId: spec.segment,
+      layer: spec.layer,
+      z: spec.z,
+      ...(spec.tolerance === undefined ? {} : { toleranceMm: lengthMm(spec.tolerance, `${helper} tolerance`) }),
+      ...(spec.planTolerance === undefined ? {} : { planToleranceMm: lengthMm(spec.planTolerance, `${helper} planTolerance`) }),
+    });
+    if (plan.state === "refused") throw new ScriptRunError(`${helper}: ${plan.message}`);
+    if (plan.state === "matches") return { ...plan, graded: [] };
+    const graded = routes.slope(ctx, {
+      segments: [plan.segment],
+      slope: { rise: measure("length", plan.fallMm, "mm"), per: measure("length", plan.planLengthMm, "mm") },
+      toward: plan.downstream,
+      keep: plan.keep,
+    });
+    if (graded.length) return { ...plan, graded };
+    // A long pipe can miss its shot even if the ordinary per-foot slope
+    // comparison sees no change. Submit the same single-piece command and
+    // let the kernel apply its connector and system rules before reporting it.
+    ctx.edit({
+      type: "set_slope", segmentId: plan.segment, keep: plan.keep,
+      inPerFt: (plan.fallMm / plan.planLengthMm) * 12,
+      flow: plan.downstream === "end" ? "toward_end" : "toward_start",
+    });
+    return { ...plan, graded: [plan.segment] };
+  },
+
   /** Capture exact native-record ids and SHA-256 pins in input order. Missing or omitted slice records return null. */
   siteEvidencePins(ctx: ScriptContext, ids: readonly string[]): readonly (CivilSiteEvidencePin | null)[] {
     return ctx.read("civil.site_evidence_pins", ids);
@@ -2245,6 +2362,30 @@ export const civil = {
   /** Exports native civil pipe networks, structures, grading TIN surfaces, and alignments to a LandXML 1.2 XML document (`civil.export_landxml`). */
   exportLandXml(ctx: ScriptContext, options: CivilExportLandXmlSpec = {}): unknown {
     return ctx.read("civil.export_landxml", options);
+  },
+
+  /**
+   * Queues a downloadable LandXML 1.2 `.xml` file export (`target: "landxml"`) through
+   * `EXPORT_TARGET_POINT` so the host writes the saved model's grading surfaces,
+   * alignments, and civil pipe networks as a file in `exported_files`.
+   */
+  exportLandXmlFile(ctx: ScriptContext, spec: CivilExportLandXmlFileSpec = {}): ScriptExportRequest {
+    assertKnownOptions(spec, LAND_XML_FILE_OPTIONS, "civil.exportLandXmlFile");
+    const options: Record<string, unknown> = {
+      ...(spec.linearUnit !== undefined ? { linearUnit: spec.linearUnit } : {}),
+      ...(spec.diameterUnit !== undefined ? { diameterUnit: spec.diameterUnit } : {}),
+      ...(spec.includeSurfaces !== undefined ? { includeSurfaces: spec.includeSurfaces } : {}),
+      ...(spec.includeAlignments !== undefined ? { includeAlignments: spec.includeAlignments } : {}),
+      ...(spec.networkIds !== undefined ? { networkIds: [...spec.networkIds] } : {}),
+      ...(spec.projectName !== undefined ? { projectName: spec.projectName } : {}),
+    };
+    return documents.exportModel(ctx, {
+      format: "landxml",
+      scope: "model",
+      label: spec.label?.trim() || "LandXML 1.2 export",
+      ...(spec.fileName !== undefined ? { fileName: spec.fileName } : {}),
+      ...(Object.keys(options).length > 0 ? { options } : {}),
+    });
   },
 
   /** Creates a civil site-plan, zoning, easement, parking, E&SC, or landscape zone on a level with optional parameters and construction stage. Parcel, setback and easement zones are site context, created in the first phase. */
