@@ -11,7 +11,7 @@
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { DEFAULT_SETTINGS, VIEW_LIGHT_ENVIRONMENTS as RENDER_LIGHT_PRESETS, partGeometryReady, setPartMeshProvider, type CameraPath, type ModelState } from "@permitzip/bim-kernel";
+import { asElementId, DEFAULT_SETTINGS, VIEW_LIGHT_ENVIRONMENTS as RENDER_LIGHT_PRESETS, partGeometryReady, setPartMeshProvider, type CameraPath, type ModelState } from "@permitzip/bim-kernel";
 import { extractExportScene } from "@permitzip/bim-kernel/formats";
 import { KIT_EXAMPLE_SOURCES, PRESENTATION_RENDER_LIMITS, RENDER_QUALITY_TIER, type ScriptExportRequest } from "@permitzip/bim-script";
 import { PRESENTATION_RENDER_DUSK_IMAGE, PRESENTATION_RENDER_IMAGE, showcasePresentationRenderSheet } from "../../bim-first-party/src/seed/showcase-presentation-render";
@@ -327,7 +327,7 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
 
   it("respects the saved terrain switch for a still without hiding the survey in exports", async () => {
     const cut = (await runExample(site("inch(-6)"), { repoRoot: REPO_ROOT, modelId: "below-grade", runner })).model;
-    const scope = { kind: "view", viewId: "slab-view" } as const;
+    const scope = { kind: "view", viewId: asElementId("slab-view") } as const;
     const image = await shown(cut, { ...lookDown, scope });
     expect(image.brick).toBeGreaterThan(250);
     expect(extractExportScene(cut, scope).nodes.some(n => n.id === "gs")).toBe(true);
