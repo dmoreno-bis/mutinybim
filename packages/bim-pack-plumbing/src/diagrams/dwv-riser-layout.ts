@@ -276,7 +276,7 @@ function drawGreaseInterceptor(items: OneLineItem[], c: Vec2, giNode: DiagramNod
 }
 
 /** ASPE Roof Drain / Overflow Drain funnel collector symbol for Storm risers. */
-function drawRoofDrainSymbol(items: OneLineItem[], cx: number, botY: number, node: DiagramNode): void {
+function drawRoofDrainSymbol(items: OneLineItem[], cx: number, botY: number, node: DiagramNode, boxLines: DiagramNode["lines"]): void {
   const hw = 6.5;
   const topY = botY + 6.5;
   items.push(
@@ -296,7 +296,6 @@ function drawRoofDrainSymbol(items: OneLineItem[], cx: number, botY: number, nod
       nodeId: node.id,
     },
   );
-  const boxLines = node.lines.slice(0, 2);
   const textH = oneLineTextHeight(boxLines, BOX_W);
   items.push({
     shape: "text",
@@ -1225,9 +1224,10 @@ export function layoutDwvRiser(roots: readonly DiagramNode[], levels: readonly R
             }
           }
 
+          const boxLines = f.node.lines.slice(0, opts.showFixtureLoads === false ? 1 : 2);
           // Storm Roof Drain funnel symbol vs standard crisp fixture box
           if (drainRoot.service === "storm" && f.fixtureClass === "roof_drain") {
-            drawRoofDrainSymbol(items, cx, fBotY, f.node);
+            drawRoofDrainSymbol(items, cx, fBotY, f.node, boxLines);
             placedBoxes.push({ minX: cx - 8, maxX: cx + 8, minY: fBotY - 1, maxY: fBotY + 14 });
             nodes.push({ id: f.node.id, kind: f.node.kind, name: f.node.name, center: round({ x: cx0, y: fBotY0 + 3.5 }), depth: 0 });
           } else {
@@ -1243,7 +1243,6 @@ export function layoutDwvRiser(roots: readonly DiagramNode[], levels: readonly R
               weight: "medium",
               nodeId: f.node.id,
             });
-            const boxLines = f.node.lines.slice(0, 2);
             const textH = oneLineTextHeight(boxLines, BOX_W - 1.2);
             items.push({
               shape: "text",

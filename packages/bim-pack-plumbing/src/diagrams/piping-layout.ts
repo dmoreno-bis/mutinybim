@@ -57,7 +57,7 @@ export interface PipingLayout extends OneLineLayout {
 
 export interface PipingLayoutOptions {
   readonly labels?: readonly PipeLabel[];
-  /** Show each water fixture's load below its mark, independently of pipe labels. Defaults to true. */
+  /** Show each water or drainage fixture's load below its mark, independently of pipe labels. Defaults to true. */
   readonly showFixtureLoads?: boolean;
   /** The units the drawing's lengths and default sizes print in (the model's); absent, imperial. */
   readonly units?: UnitSystem;
@@ -402,7 +402,7 @@ export function layoutPipingRiser(roots: readonly DiagramNode[], levels: readonl
       }
       const cx = X(x);
       items.push({ shape: "polyline", points: [round({ x: cx - SYMBOL_W / 2, y: fy }), round({ x: cx + SYMBOL_W / 2, y: fy }), round({ x: cx + SYMBOL_W / 2, y: fy + SYMBOL_H }), round({ x: cx - SYMBOL_W / 2, y: fy + SYMBOL_H })], closed: true, weight: "medium", nodeId: s.id });
-      const lines = s.lines.slice(0, 3);
+      const lines = s.lines.slice(0, drain && opts.showFixtureLoads === false ? 1 : 3);
       const widthMm = col - 1;
       const h = oneLineTextHeight(lines, widthMm);
       items.push({ shape: "text", at: round({ x: cx - widthMm / 2, y: drain ? fy + SYMBOL_H + 1.2 + h : fy - 1.2 }), widthMm, lines, nodeId: s.id, role: "equipment", align: "center", mask: true });
