@@ -3096,7 +3096,7 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     const op = ctx.model.ofKind("opening")[0];
-    const target = op ? op.hostId : ctx.model.ofKind("wall")[0]?.id;
+    const target = op && typeof op.hostId === "string" ? op.hostId : ctx.model.ofKind("wall")[0]?.id;
     if (!target) { ctx.report("change impact", "No wall target in slice."); return; }
     const report = checks.changeImpact(ctx, { targetIds: [target], maxDepth: 6, maxNodes: 40, maxEdges: 60, maxPaths: 20 });
     ctx.report("change impact", { format: report.format, model: report.model, impact: report.impact, coverage: report.coverage, truncation: report.truncation });

@@ -35,7 +35,7 @@ export default defineScript({
 
     if (!targetId && existingWalls.length === 0) {
       // Offline synthetic fixture demonstrating change-impact ontology traversal.
-      const lvl = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+      const lvl = ctx.model.levels().find((l) => l.name === "Level 1")?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
       const wall = building.wall(ctx, {
         level: lvl,
         from: { x: units.mm(0), y: units.mm(5000) },
