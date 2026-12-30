@@ -2093,6 +2093,7 @@ export class ModelViewer3D {
       }
     }
     this.visualFallbackMeshes?.clear();
+    const standing = liveStandingOf(view, this.worn?.context ?? this.displayContext);
     if (this.siteContextRenderer) {
       if (this.visualAssetManager) {
         this.siteContextRenderer.setAssetManager(this.visualAssetManager);
@@ -2104,12 +2105,12 @@ export class ModelViewer3D {
           // Fallback instanced scatter remains visible if visual asset module fails to load.
         });
       }
-      this.siteContextRenderer.sync(view);
+      this.siteContextRenderer.sync(view, { standing });
     }
     this.surfaceDecalRenderer?.sync(siteOf(view).visualContext?.decals);
     this.renderDirty = true;
 
-    const bodies = modelSolids(view, this.elevations, levels ?? undefined, liveStandingOf(view, this.worn?.context ?? this.displayContext));
+    const bodies = modelSolids(view, this.elevations, levels ?? undefined, standing);
     // Where a plant's leaves are drawn, they lie on its body as it was made. Everywhere else its crown is what shows.
     const leaves = this.visualStyle === "realistic" && getDeviceBudgets().realPictures;
     const solids = settled(leaves ? bodies : withCrowns(bodies, view.elements), this.solidsById);

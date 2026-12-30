@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { querySurfaceElevation } from "@permitzip/bim-kernel";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
+import { liveStandingOf } from "../src/live-display";
 import { elementSolids } from "../src/native-geometry";
 import { SiteContextRenderer } from "../src/site-context";
 import { TuftField, TuftMaterial, coverWith, topWith } from "../src/tufts";
@@ -26,7 +27,39 @@ function site(rotationDeg: number) {
   return { survey, cut: m.head };
 }
 
-it.each([0, 27])("keeps the aerial on both sides of a lower pad with a %d degree image", rotation => {
+function imageAt(renderer: SiteContextRenderer, x: number, y: number): number {
+  const photo = renderer.imageryGroup.children[0];
+  if (!photo?.visible) throw new Error("Expected a visible photo");
+  const ray = new THREE.Raycaster(new THREE.Vector3(x, 4, -y), new THREE.Vector3(0, -1, 0));
+  const hits = ray.intersectObject(photo);
+  const first = hits[0];
+  if (!first) throw new Error("The photo has a hole");
+  for (const hit of hits) expect(hit.point.y).toBeCloseTo(first.point.y, 5);
+  return first.point.y;
+}
+
+it("keeps the uncut photo until the proposal stands in the displayed phase", () => {
+  const { cut } = site(27);
+  const phase = (phaseId: string) => ({ force: false, standing: liveStandingOf(cut, { phaseId }) });
+  const existing = phase("phase-existing");
+  const proposed = cut.elements.proposed;
+  if (!proposed) throw new Error("Missing proposed pad");
+  expect(existing.standing?.of(proposed)).toBe("absent");
+  const renderer = new SiteContextRenderer({ textureLoader: (_uri, load) => load(new THREE.Texture()) });
+  try {
+    renderer.sync(cut, existing);
+    expect(imageAt(renderer, 1.7, 2.4)).toBeCloseTo(1.195, 5);
+    expect(renderer.sync(cut, phase("phase-existing"))).toBe(false);
+    expect(renderer.sync(cut, phase("phase-new"))).toBe(true);
+    expect(imageAt(renderer, 1.7, 2.4)).toBeCloseTo(-0.105, 5);
+    expect(renderer.sync(cut, existing)).toBe(true);
+    expect(imageAt(renderer, 1.7, 2.4)).toBeCloseTo(1.195, 5);
+  } finally {
+    renderer.dispose();
+  }
+});
+
+it.each([0, 27, 90, 179.9])("keeps the aerial on both sides of a lower pad with a %d degree image", rotation => {
   const { survey, cut } = site(rotation);
   const renderer = new SiteContextRenderer({ textureLoader: (_uri, onLoad) => onLoad(new THREE.Texture()) });
   function at(x: number, y: number) {

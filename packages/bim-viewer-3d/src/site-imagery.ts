@@ -3,13 +3,13 @@ import * as THREE from "three";
 import {
   areaConvexPieces, clipConvexHalfPlane, elementKindTable, isLiveElement,
   querySurfaceElevation, recordsOfKinds, signedPolygonArea, siteImageryCorners,
-  type ModelState, type SiteImageryDrape, type Vec2,
+  type ModelState, type PhaseStanding, type SiteImageryDrape, type Vec2,
 } from "@permitzip/bim-kernel";
 import { kernelToScene } from "./coords";
 
 /** The aerial clears the ground by 25 mm. A cut has two different heights
  * at its edge. Split there instead of stretching the photo from one to the other. */
-export function drapedImagery(model: ModelState, drape: SiteImageryDrape, nx: number, ny: number): THREE.BufferGeometry {
+export function drapedImagery(model: ModelState, drape: SiteImageryDrape, nx: number, ny: number, standing?: PhaseStanding): THREE.BufferGeometry {
   const { bl, br, tl } = siteImageryCorners(drape);
   const width = drape.boundsMm.maxX - drape.boundsMm.minX;
   const height = drape.boundsMm.maxY - drape.boundsMm.minY;
@@ -41,8 +41,8 @@ export function drapedImagery(model: ModelState, drape: SiteImageryDrape, nx: nu
   const solid = elementKindTable().row(kind)?.solid;
   if (solid && surfaces.some(s => "role" in s && s.role === "existing")) {
     for (const surface of surfaces) {
-      if (!("role" in surface) || surface.role !== "proposed") continue;
-      const mesh = solid(surface, { elements: model.elements, floorMm: 0 });
+      if (!("role" in surface) || surface.role !== "proposed" || standing?.of(surface) === "absent") continue;
+      const mesh = solid(surface, { elements: model.elements, floorMm: 0, standing });
       if (mesh?.form !== "mesh") continue;
       const point = (i: number) => {
         const id = mesh.indices[i];
@@ -85,7 +85,7 @@ export function drapedImagery(model: ModelState, drape: SiteImageryDrape, nx: nu
   for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) {
     const x = i * dx, y = j * dy;
     const sample = querySurfaceElevation(model.elements, bl.x + x * ux + y * vx, bl.y + x * uy + y * vy,
-      { includeSlope: false, filter: el => !drawn.has(el.id) });
+      { includeSlope: false, filter: el => !drawn.has(el.id) && standing?.of(el) !== "absent" });
     const z = sample?.elevationMm ?? 0;
     grid.push({ x, y, z, index: vertex({ x, y }, z) });
   }

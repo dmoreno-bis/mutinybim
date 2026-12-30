@@ -17,6 +17,7 @@ import {
   withElementReads,
   type ElementReads,
   type ModelState,
+  type PhaseStanding,
   type SiteContextMassing,
   type SiteImageryDrape,
   type SiteScatterGroup,
@@ -90,6 +91,8 @@ export interface SiteContextRendererOptions {
 }
 
 export interface SiteContextSyncOptions {
+  /** The same phase as the terrain under the aerial. Omit in the free model. */
+  readonly standing?: PhaseStanding;
   /** Bypass `site.visualContext` fingerprint memoization (e.g. after terrain edits). */
   readonly force?: boolean;
 }
@@ -412,6 +415,7 @@ export class SiteContextRenderer {
 
   private visibility: SiteContextVisibility = { ...DEFAULT_SITE_CONTEXT_VISIBILITY };
   private lastModel: ModelState | null = null;
+  private lastStanding: PhaseStanding | undefined;
   private lastVisualContextRef: SiteVisualContext | undefined = undefined;
   private lastBasePointX = Number.NaN;
   private lastBasePointY = Number.NaN;
@@ -458,7 +462,7 @@ export class SiteContextRenderer {
     if (this.assetManager === manager || this.disposed) return;
     this.assetManager = manager;
     if (manager && this.lastModel && this.scatterGroup.children.some((c) => c.userData.isFallback === true)) {
-      this.sync(this.lastModel, { force: true });
+      this.sync(this.lastModel, { force: true, standing: this.lastStanding });
     }
   }
 
@@ -499,10 +503,10 @@ export class SiteContextRenderer {
    */
   sync(model: ModelState, options?: SiteContextSyncOptions): boolean {
     if (this.disposed) return false;
-    return withDefaultModelStatePacks(model, () => this.syncInScope(model, options?.force === true));
+    return withDefaultModelStatePacks(model, () => this.syncInScope(model, options?.force === true, options?.standing));
   }
 
-  private syncInScope(model: ModelState, force: boolean): boolean {
+  private syncInScope(model: ModelState, force: boolean, standing?: PhaseStanding): boolean {
     const previous = this.lastModel;
     this.lastModel = model;
     const site = siteOf(model);
@@ -511,7 +515,8 @@ export class SiteContextRenderer {
     const table = elementKindTable();
     const finishes = this.finishes?.() !== undefined && Boolean(vc?.scatterGroups?.length);
     const sameBasePoint = basePoint.x === this.lastBasePointX && basePoint.y === this.lastBasePointY;
-    const reusable = !force && sameBasePoint && finishes === this.lastFinishes && table === this.lastTable && previous && this.lastReads &&
+    const samePhase = !vc?.imageryDrape || standing?.key === this.lastStanding?.key;
+    const reusable = !force && samePhase && sameBasePoint && finishes === this.lastFinishes && table === this.lastTable && previous && this.lastReads &&
       sameSiteInputs(previous.elements, model.elements, this.lastReads);
     if (reusable && vc === this.lastVisualContextRef) return false;
 
@@ -521,6 +526,7 @@ export class SiteContextRenderer {
       return false;
     }
 
+    this.lastStanding = standing;
     this.lastReads = null;
     this.clearBuiltContent();
     const generation = ++this.buildGeneration;
@@ -554,6 +560,7 @@ export class SiteContextRenderer {
     this.lastBasePointY = Number.NaN;
     this.lastFingerprint = null;
     this.lastModel = null;
+    this.lastStanding = undefined;
     this.lastTable = null;
     this.lastReads = null;
   }
@@ -596,7 +603,7 @@ export class SiteContextRenderer {
       clamp(Math.ceil((spanYMm * MM) / IMAGERY_TARGET_STEP_M), MIN_IMAGERY_SEGMENTS, MAX_IMAGERY_SEGMENTS),
     );
 
-    const geometry = drapedImagery(model, drape, segX, segY);
+    const geometry = drapedImagery(model, drape, segX, segY, this.lastStanding);
     const opacity =
       drape.opacity !== undefined && Number.isFinite(drape.opacity)
         ? clamp(drape.opacity, 0.01, 1)
