@@ -213,6 +213,37 @@ describe("struct.asce7_wind_mwfrs_directional (ASCE 7-22 Ch. 27)", () => {
 });
 
 describe("struct.diaphragm_shear", () => {
+  it("includes both cantilevers in the load without counting them in the support spacing", () => {
+    const geometry = { span_ft: 40, depth_ft: 20, left_overhang_ft: 10, right_overhang_ft: 10 };
+    for (const load of [{ w_plf: 400 }, { f_kip: 24 }]) {
+      const r = run("struct.diaphragm_shear", { ...geometry, ...load });
+      expect(val(r, "reaction_left")).toBe(12);
+      expect(val(r, "reaction_right")).toBe(12);
+      expect(val(r, "unit_shear")).toBe(400);
+      expect(val(r, "left_moment")).toBe(-20);
+      expect(val(r, "right_moment")).toBe(-20);
+      expect(val(r, "span_peak")).toBe(60);
+      expect(val(r, "chord_force")).toBe(3);
+    }
+  });
+
+  it.each([[10, 10], [15, 0], [0, 15], [60, 0], [0, 60]])("reconciles the live sheet for projections %i and %i ft", (a, b) => {
+    const options = { span_ft: 40, depth_ft: 20, left_overhang_ft: a, right_overhang_ft: b, w_plf: 400 };
+    const r = run("struct.diaphragm_shear", options);
+    const spec = diaphragmShearSheetSpec({ options });
+    if ("refused" in spec) throw new Error(spec.refused);
+    const ev = evaluateCalcSheet({ elements: {} }, spec, { tables: { table: () => null }, limits: {} });
+    if ("refused" in ev) throw new Error(ev.refused);
+    expect(ev.values.unit_shear).toBeCloseTo(Number(val(r, "unit_shear")), 2);
+    expect(ev.values.moment).toBeCloseTo(Number(val(r, "max_moment")), 3);
+    expect((ev.values.ra ?? 0) + (ev.values.rb ?? 0)).toBeCloseTo((40 + a + b) * 0.4);
+    if (Math.max(a, b) === 60) {
+      expect(ev.values.moment).toBeCloseTo(720);
+      expect(ev.values.unit_shear).toBeCloseTo(1300);
+      expect(r.issues.some((issue) => issue.message.includes("reverses"))).toBe(true);
+    }
+  });
+
   it("computes R, v, M, T, aspect ratio and utilization from distributed load w_plf: hand check", () => {
     // w = 400 plf, L = 60 ft, B = 30 ft, v_cap = 500 plf, chord_cap = 10 kip
     // F = 24 kip, R = 12 kip, v = 400 plf, M = 180 kip·ft, T = 6 kip, L/B = 2, v/v_cap = 0.8, T/T_cap = 0.6
