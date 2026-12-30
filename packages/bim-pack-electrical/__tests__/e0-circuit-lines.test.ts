@@ -347,6 +347,10 @@ describe("power and switched lighting on the same plan", () => {
     b.ok({ type: "create_service_link", linkId: "second", sourceId: "panel", positions: [3], members: ["s3", "lamp2"].map(elementId => ({ elementId })) });
     plan(b, {});
     const m = b.head;
+    const diagram = lightingControlsDiagramGraph(m.elements, diagramHintsSchema.parse({}));
+    expect(diagram.roots[0]?.children).toHaveLength(2);
+    const schedule = evaluateFormSchedule(m, { kind: "lighting_controls", template: builtinFormTemplate("lighting_controls") });
+    expect(schedule.grid.rows).toHaveLength(2);
     const shown = shownParts(m);
     const render = (showCircuits: boolean) => deriveCircuitGraphics(m, {
       ...view(m), props: { ...view(m).props, circuitGraphics: { showCircuits } },
@@ -371,6 +375,9 @@ describe("power and switched lighting on the same plan", () => {
       shown.set(id, { ...control, values: { ...control.values, control_type: "0-10v" } });
     }
     expect(render(false).filter(g => g.kind === "switch_leg")).toEqual([]);
+    const cropped = lightingControlsDiagramGraph({ ...m.elements, ...Object.fromEntries(shown) },
+      diagramHintsSchema.parse({ excludeEquipmentIds: ["lamp1", "s3"] }));
+    expect(cropped.roots[0]?.children).toHaveLength(2);
   });
 
   function keypadPlan(familyName = "Scene keypad", role = "", protocol = "low_voltage") {
@@ -450,6 +457,47 @@ describe("power and switched lighting on the same plan", () => {
     expect(legend).toContain("CONSTANT HOT");
     expect(legend).toContain("LOW-VOLT CAT5 / 24V");
     expect(legend).not.toContain("RF WIRELESS LINK");
+  });
+
+  it("does not label a normal zone as constant hot when its controller is absent", () => {
+    const m = keypadPlan();
+    const hints = diagramHintsSchema.parse({ excludeEquipmentIds: ["sw", "sw2"] });
+    const graph = lightingControlsDiagramGraph(m.elements, hints);
+    const drawing = layoutLightingControlsDiagram({ elements: m.elements, graph, hints, roots: graph.roots });
+    const text = drawing.items.flatMap(item => item.shape === "text" ? item.lines.map(line => line.text) : []);
+    expect(text).toContain("NO CONTROLLER");
+    expect(text.join(" ")).not.toMatch(/CONSTANT HOT|UNSWITCHED/);
+    expect(graph.roots[0]?.children[0]?.lines).toContainEqual({ text: "CTRL: NONE ASSIGNED" });
+  });
+
+  it("keeps emergency feeds on their actual panels and leaves a missing feed open", () => {
+    const b = new Building();
+    for (const i of [1, 2, 3]) {
+      b.place(`lamp${i}`, "light", { voltage: 120, load_va: 40 }, `E${i}`, { x: i * 2000, y: 2000 });
+      if (i === 3) continue;
+      b.place(`p${i}`, "panel208", { panel_name: `P${i}` }, `P${i}`, { x: i * 2000, y: 0 });
+      b.ok({ type: "create_service_link", linkId: `feed${i}`, sourceId: `p${i}`, positions: [1], members: [{ elementId: `lamp${i}` }] });
+    }
+    const elements = { ...b.head.elements };
+    for (const id of ["lamp1", "lamp2", "lamp3"]) {
+      const light = elements[id];
+      if (light?.kind !== "part") throw new Error(id);
+      elements[id] = { ...light, values: { ...light.values, emergency_mode: "unswitched", control_type: "wireless" } };
+    }
+    const hints = diagramHintsSchema.parse({});
+    const graph = lightingControlsDiagramGraph(elements, hints);
+    const drawing = layoutLightingControlsDiagram({ elements, graph, hints, roots: graph.roots });
+    for (const i of [1, 2]) {
+      const panel = graph.roots.find(node => node.id === `p${i}`);
+      expect(panel?.children.map(node => node.elementId)).toEqual([`lamp${i}`]);
+    }
+    const detached = graph.roots.find(node => node.elementId === "lamp3");
+    if (!detached) throw new Error("Missing unconnected lamp");
+    const items = drawing.items.filter(item => item.nodeId === detached.id);
+    expect(items.flatMap(item => item.shape === "text" ? item.lines.map(line => line.text) : [])).toContain("SOURCE TBD");
+    expect(drawing.items.some(item => item.shape === "line" && item.dashed)).toBe(false);
+    const schedule = evaluateFormSchedule({ ...b.head, elements }, { kind: "lighting_controls", template: builtinFormTemplate("lighting_controls") });
+    expect(schedule.grid.rows.map(row => row[4])).toEqual(["Constant Hot", "Constant Hot", "Constant Hot"]);
   });
 
   it("counts custom controls as controllers in both lighting forms and diagrams", () => {

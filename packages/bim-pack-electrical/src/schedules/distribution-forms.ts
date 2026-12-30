@@ -1,4 +1,4 @@
-import { elementValues, type BimElement, type ModelState, type PartInstance, linksFedFrom, type ServiceLink, fieldText, resolveField, roomOf, roomText, type FieldOptions, type FormScheduleDef, formScheduleKindLabel, type FormColumn, type ScheduleSource, type FormNote, type FormScheduleDefinition, type EvaluatedForm, type FormAlign, type FormGrid, formScheduleSupport } from "@permitzip/bim-kernel";
+import { serviceLinkName, elementValues, type BimElement, type ModelState, type PartInstance, linksFedFrom, type ServiceLink, fieldText, resolveField, roomOf, roomText, type FieldOptions, type FormScheduleDef, formScheduleKindLabel, type FormColumn, type ScheduleSource, type FormNote, type FormScheduleDefinition, type EvaluatedForm, type FormAlign, type FormGrid, formScheduleSupport } from "@permitzip/bim-kernel";
 import type { LinkLoad, NodeLoads } from "../connections/engine";
 import { parseLoadClass } from "../catalog/load-classes";
 import { isCircuitableLoad, isSpareBranch, memberName, panelSchedule } from "../connections/panel";
@@ -11,8 +11,8 @@ import { modelCodeOutsideNec } from "../connections/recorded-code";
 import { electricalEngineForNode, electricalNodeDisplayReport } from "../fields/rules-registry";
 import { CONNECTION_TYPES_TEMPLATE, EQUIPMENT_CONNECTIONS_TEMPLATE, FEEDER_TEMPLATE, LIGHTING_CONTROLS_TEMPLATE, PANEL_TEMPLATE, SWITCHBOARD_TEMPLATE } from "./distribution-templates";
 import { PHOTOMETRIC_FORM_ROWS } from "../photometrics/schedules";
-import { isLightingController } from "../controls/switch-groups";
-import { preferZoneProtocol, readControlEmergencyMode, readControlProtocol, switchedLegOf } from "../controls/values";
+import { controlBranch, lightingZones } from "../controls/switch-groups";
+import { preferZoneProtocol, readControlEmergencyMode, readControlProtocol } from "../controls/values";
 
 const { COLLATOR, cell, empty, headerOf, listForm, options, partOf, titleOf, typeOf } = formScheduleSupport;
 
@@ -342,28 +342,6 @@ const CONTROL_PROTOCOL_NAMES: Readonly<Record<string, string>> = {
 function evaluateLightingControls(model: Pick<ModelState, "elements">, def: FormScheduleDefinition): EvaluatedForm {
   const elements = model.elements;
   const opts = options(def);
-  const byLeg = new Map<string, { controllers: PartInstance[]; loads: PartInstance[] }>();
-  const unswitchedEm: PartInstance[] = [];
-
-  for (const el of elementValues(elements)) {
-    if (el.kind !== "part" || el.planned !== undefined || ("deleted" in el && el.deleted)) continue;
-    const t = typeOf(elements, el);
-    if (!t) continue;
-    const cat = t.definition.category;
-    if (cat !== "lighting_fixture" && cat !== "electrical_device") continue;
-    const leg = switchedLegOf(el, t);
-    if (leg) {
-      const bucket = byLeg.get(leg) ?? { controllers: [], loads: [] };
-      if (isLightingController(el, t)) bucket.controllers.push(el);
-      else bucket.loads.push(el);
-      byLeg.set(leg, bucket);
-    } else if (cat === "lighting_fixture") {
-      if (readControlEmergencyMode(el, t) === "unswitched") {
-        unswitchedEm.push(el);
-      }
-    }
-  }
-
   const partLabel = (p: PartInstance): string => p.mark?.trim() || (typeof p.values.type_mark === "string" ? p.values.type_mark.trim() : "") || p.id;
   const rows: Array<{ readonly ids: readonly string[]; readonly value: (path: string) => string }> = [];
 
@@ -381,7 +359,10 @@ function evaluateLightingControls(model: Pick<ModelState, "elements">, def: Form
           .filter(Boolean),
       ),
     ];
-    const circuits = [...new Set(all.map((p) => fieldText(elements, p.id, "circuit", opts).trim()).filter(Boolean))];
+    const circuits = [...new Set(all.map((p) => {
+      const link = controlBranch(elements, p, isUnswitchedEm);
+      return link ? serviceLinkName(elements, link) : fieldText(elements, p.id, "circuit", opts).trim();
+    }).filter(Boolean))];
     let protocol = "";
     let hasUnswitched = isUnswitchedEm;
     let hasSwitched = false;
@@ -431,12 +412,9 @@ function evaluateLightingControls(model: Pick<ModelState, "elements">, def: Form
     });
   };
 
-  for (const [leg, bucket] of [...byLeg].sort(([a], [b]) => COLLATOR.compare(a, b))) {
-    pushZoneRow(leg.toUpperCase(), bucket.controllers, bucket.loads, false);
-  }
-  if (unswitchedEm.length > 0) {
-    pushZoneRow("EM", [], unswitchedEm, true);
-  }
+  const zones = lightingZones(elements).sort((a, b) =>
+    Number(a.constantHot) - Number(b.constantHot) || COLLATOR.compare(a.leg, b.leg));
+  for (const zone of zones) pushZoneRow(zone.leg.toUpperCase(), zone.controllers, zone.loads, zone.constantHot);
 
   return listForm(model, def, rows);
 }

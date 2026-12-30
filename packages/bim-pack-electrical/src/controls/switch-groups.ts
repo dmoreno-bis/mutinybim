@@ -1,5 +1,6 @@
-import { paramValue, type BimElement, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
-import { CONTROL_ZONE_PROTOCOLS, readControlProtocol, readSwitchLeg } from "./values";
+import { elementsOfKind, isLiveElement, linkServing, paramValue, type BimElement, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
+import { circuitThroughHost } from "../connections/host-supply";
+import { CONTROL_ZONE_PROTOCOLS, readControlEmergencyMode, readControlProtocol, readSwitchLeg, switchedLegOf } from "./values";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
@@ -68,4 +69,66 @@ export function switchGroups(elements: Elements, controllers: PartInstance[], lo
   if (groups.size <= 1 || separateSignal) return [{ ctrls: controllers, loads, split: false }];
   return [...groups.entries()].sort(([a], [b]) => a < b ? -1 : 1).map(([, g]) => ({ ...g, split: true }))
     .concat({ ...unassigned, split: true });
+}
+
+/** Choose the modeled connector, rather than whichever service link was
+ * encountered last. An emergency fixture can have two distinct feeds. */
+export function controlBranch(elements: Elements, part: PartInstance, constantHot: boolean) {
+  const branch = switchedBranchOf(elements, part);
+  const link = constantHot && part.served?.unswitched
+    ? linkServing(elements, part.id, "unswitched")
+    : branch ? elements[branch] : circuitThroughHost(elements, part);
+  return link?.kind === "service_link" && isLiveElement(link) && link.trade === "electrical" && link.role === "branch" ? link : undefined;
+}
+
+interface LightingZone {
+  key: string;
+  leg: string;
+  controllers: PartInstance[];
+  loads: PartInstance[];
+  constantHot: boolean;
+}
+
+/** Schedules and control diagrams share actual switch groups with the plan.
+ * Keep unrelated constant-hot circuits separate even if all are marked EM. */
+export function lightingZones(elements: Elements, excluded: ReadonlySet<string> = new Set()): LightingZone[] {
+  const legs = new Map<string, { controllers: PartInstance[]; loads: PartInstance[] }>();
+  const emergency = new Map<string, PartInstance[]>();
+  for (const part of elementsOfKind(elements, "part")) {
+    if (!isLiveElement(part) || part.planned !== undefined) continue;
+    const type = elements[part.typeId];
+    if (type?.kind !== "part_type" || !isLiveElement(type)) continue;
+    const category = type.definition.category;
+    if (category !== "lighting_fixture" && category !== "electrical_device") continue;
+    const leg = switchedLegOf(part, type);
+    if (leg) {
+      const group = legs.get(leg) ?? { controllers: [], loads: [] };
+      if (isLightingController(part, type)) group.controllers.push(part);
+      else group.loads.push(part);
+      legs.set(leg, group);
+    } else if (!excluded.has(part.id) && category === "lighting_fixture" && readControlEmergencyMode(part, type) === "unswitched") {
+      const key = controlBranch(elements, part, true)?.id ?? "";
+      const loads = emergency.get(key) ?? [];
+      loads.push(part);
+      emergency.set(key, loads);
+    }
+  }
+  const zones: LightingZone[] = [];
+  for (const [leg, bucket] of [...legs].sort(([a], [b]) => a.localeCompare(b))) {
+    // Group before filtering. Hiding one lamp and an unrelated switch must
+    // never forge a low-voltage signal path between two remaining circuits.
+    for (const group of switchGroups(elements, bucket.controllers, bucket.loads)) {
+      const ctrls = group.ctrls.filter(p => !excluded.has(p.id));
+      const loads = group.loads.filter(p => !excluded.has(p.id));
+      const first = ctrls[0] ?? loads[0];
+      if (!first) continue;
+      const key = group.split ? JSON.stringify([leg, switchedBranchOf(elements, first)]) : leg;
+      zones.push({ key, leg, controllers: ctrls, loads, constantHot: false });
+    }
+  }
+  for (const [id, loads] of [...emergency].sort(([a], [b]) => a.localeCompare(b))) {
+    const key = emergency.size === 1 && !legs.has("em_unswitched") ? "em_unswitched" : JSON.stringify(["em_unswitched", id]);
+    zones.push({ key, leg: "EM", controllers: [], loads, constantHot: true });
+  }
+  return zones;
 }
