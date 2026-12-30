@@ -38,6 +38,8 @@ const panelFields: ProviderField[] = [
     quantity(PANEL, "Electrical", "power_apparent", "kVA", locked(LIVE_PANEL)),
   ),
   quantity(PANEL, "Electrical", "current", "kA", command("set_element_values", "electrical.device_interrupting_ka"))(["kaic", "Device interrupting rating"]),
+  quantity(PANEL, "Electrical", "current", "kA", command("set_element_values", "electrical.required_sccr_ka"))(["required_sccr_ka", "Required assembly SCCR"]),
+  quantity(PANEL, "Electrical", "current", "kA", command("set_element_values", "electrical.verified_sccr_ka"))(["verified_sccr_ka", "Verified assembly SCCR"]),
   text(PANEL, "Electrical", locked("Review the equipment's original nameplate and units."))(["rating_review", "Rating review"]),
   quantity(PANEL, "Electrical", "voltage", "V", locked(PART_TYPE))(["voltage", "Line-to-line voltage"]),
   quantity(PANEL, "Electrical", "count", "ea", locked(PART_TYPE))(["phases", "Phases"]),
