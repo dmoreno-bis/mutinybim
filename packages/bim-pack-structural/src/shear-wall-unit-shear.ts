@@ -1,6 +1,7 @@
 import { defineCalc, type CalcOutput } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
 import { CalcRangeError, givenCite, notChecked, roundTo, sourced, type CalcCitation, type CalcIssueRow, type CalcStepRow, type CalcValueRow } from "./calc-inputs";
+import { deadLoadCreditReview } from "./lateral/dead-load-review";
 import { SHEAR_WALL_UNIT_SHEAR_CALC_ID, SHEAR_WALL_UNIT_SHEAR_CALC_VERSION } from "./shear-wall-unit-shear-id";
 import { SHEAR_WALL_UNIT_SHEAR_REFERENCES } from "./shear-wall-unit-shear-references";
 
@@ -152,12 +153,7 @@ export function shearWallUnitShear(i: z.output<typeof shearWallUnitShearInputSch
   if (![totalLengthFt, unitShearPlf].every((n) => Number.isFinite(n) && n > 0)) throw new CalcRangeError();
 
   const gammaD = i.dead_load_factor?.value ?? 0;
-  // Flag a credit above the usual wind stability combination. Other load combinations
-  // can have different vertical terms. Never apply or substitute a factor here.
-  const stabilityScreen = i.load_basis === "LRFD" ? 0.9 : 0.6;
-  const deadLoadReview = gammaD > stabilityScreen && i.segments.some(s => (s.dead_load_plf ?? 0) > 0)
-    ? `VERIFY DEAD LOAD. Factor ${gammaD} exceeds the ${i.load_basis ?? "unspecified basis (ASD screen)"} wind stability screen of ${stabilityScreen} (ASCE 7-22 ${i.load_basis === "LRFD" ? "2.3.1" : "2.4.1"}). Tension may be understated. ${i.dead_load_justification ?? "Provisional tension. Give dead_load_justification for hold-down D/C."}`
-    : null;
+  const deadLoadReview = deadLoadCreditReview(gammaD, i.segments.some(s => (s.dead_load_plf ?? 0) > 0), i.load_basis, i.dead_load_justification);
   const provisional = deadLoadReview !== null && !i.dead_load_justification;
 
   const segments: ShearWallSegmentResult[] = i.segments.map((seg, idx) => {
