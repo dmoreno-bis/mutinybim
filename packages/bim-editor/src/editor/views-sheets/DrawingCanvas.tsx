@@ -362,6 +362,7 @@ const VIEW_DRAWING_TOOLS: ReadonlyArray<{ tool: Tool; label: string; icon: React
 const ANNOTATED_VIEW_TYPES: ReadonlySet<string> = new Set(['floor_plan', 'ceiling_plan', 'section', 'elevation'])
 /** How close a click must be to snap a dimension point, paper mm. */
 const SNAP_REACH_MM = 3
+const NOTE_EPS_MM = 1e-8
 /** How close a Tag click must be to an element, paper mm. */
 const TAG_REACH_MM = 8
 
@@ -993,7 +994,7 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
       const saved = model.elements[e.itemId]
       const savedNote = saved?.kind === 'drawing_item' ? resolveNote(saved) : null
       const textChanged = canonicalJson(content) !== canonicalJson(normalizeParagraphs(e.initial))
-      const boxChanged = !savedNote || Math.abs(savedNote.note.box.width - e.width) > 1e-3 || savedNote.note.box.height !== e.height
+      const boxChanged = !savedNote || Math.abs(savedNote.note.box.width - e.width) > NOTE_EPS_MM || savedNote.note.box.height !== e.height
       const moved = e.stored !== e.startStored
       let ok = true
       if (textChanged && e.startedFrom) ok = send({ type: 'edit_text_note', itemId: e.itemId, expectedContent: e.startedFrom, paragraphs: paragraphsForCommand(content) }, 'edit the note')
@@ -2238,8 +2239,8 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
     }
     if (d.kind === 'note-size') {
       const f = d.frame
-      if (Math.abs(f.width - d.start.width) < 1e-8 && f.height === d.start.height) return
-      const moved = Math.hypot(f.origin.x - d.start.origin.x, f.origin.y - d.start.origin.y) > 1e-3
+      if (Math.abs(f.width - d.start.width) < NOTE_EPS_MM && f.height === d.start.height) return
+      const moved = Math.hypot(f.origin.x - d.start.origin.x, f.origin.y - d.start.origin.y) > NOTE_EPS_MM
       if (noteEdit && noteEdit.itemId === d.id) {
         setNoteEdit({ ...noteEdit, width: f.width, height: f.height, origin: f.origin, stored: moved ? toStored(f.origin) : noteEdit.stored })
         return
@@ -5361,6 +5362,8 @@ function resizeFrame(start: NoteFrame, edge: NoteEdge, d: Vec2, exact = false): 
   // ARCH D clear margins can fall between the usual 0.1 mm increments.
   const size = (mm: number) => exact ? mm : Math.round(mm * 10) / 10
   const local = paperToBox({ rotation: start.rotation, origin: { x: 0, y: 0 } }, d)
+  // Returning to the same edge must not round a saved guide or make an auto height fixed.
+  if (Math.abs(edge === 'bottom' ? local.y : local.x) < NOTE_EPS_MM) return start
   const min = NOTE_LIMITS.minWidthMm
   if (edge === 'right') return { ...start, width: Math.max(min, size(start.width + local.x)) }
   if (edge === 'left') {
