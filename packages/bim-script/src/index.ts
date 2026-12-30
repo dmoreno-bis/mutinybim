@@ -103,7 +103,8 @@ export type { SubmittalChangeEffect, SubmittalDocumentDates, SubmittalDocumentDe
 export type { SubmittalCoverage, SubmittalCoverageEntry, SubmittalCoverageNaming, SubmittalCoverageRef, SubmittalCoverageScope, SubmittalDroppedItem, SubmittalNotInDesign, SubmittalNotReviewed, SubmittalResubmittalToCheck } from "@permitzip/bim-kernel";
 export * from "./landed";
 export { BUILDING_CODE_RULE_IDS, evaluateBuildingCode, type BuildingCodeReport, type BuildingCodeRuleState, type BuildingCodeSpec } from "./kit-building-code";
-export { readFallHazards, type FallHazardsSpec } from "./kit-fall-hazards";
+export { buildFallHazardSheet, readFallHazards, type FallHazardSheetItem, type FallHazardSheetSpec, type FallHazardSheetsResult, type FallHazardsSpec } from "./kit-fall-hazards";
+export type { FallHazardEdge, FallHazardNearby, FallHazardOpening, FallHazardOpenWhile, FallHazardReport, FallHazardStage, FallHazardStageInfo, FallHazardStageSnapshot, FallHazardSurface, FallHazardTiming } from "@permitzip/bim-pack-architecture";
 export { disciplinesInUseRead, type DisciplineInUseRow, type DisciplinesInUseReport } from "./kit-disciplines";
 export type { OrphanRunsOptions, OrphanRunsReport, ReachableFromOptions, RunReachability } from "./kit-reachability";
 export type { BlockedResultInput, BlockingInput, BlockingInputsReport } from "@permitzip/bim-kernel";
