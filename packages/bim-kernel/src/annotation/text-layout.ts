@@ -1,3 +1,4 @@
+import { isDrawingSubject } from "../disciplines/registry";
 import { drawingText, layoutCharacters } from "./drawing-caps";
 import { NOTE_FONT_CODEPOINTS, NOTE_FONT_FACES } from "./font-metrics.generated";
 import { numericGlyphFallback } from "./glyph-fallback";
@@ -319,7 +320,7 @@ export function listMarkers(paragraphs: readonly NoteParagraph[]): Array<string 
  * Both the caret overlay and the drawing use these paper coordinates. */
 export function noteMarkerColumns(paragraphs: readonly NoteParagraph[], size: number, markers = listMarkers(paragraphs)) {
   const em = emForCapHeight(size);
-  const heading = /^(?:(?:electrical|mechanical|plumbing|fire protection|architectural|structural|civil|site|lighting|power|mep|hvac)\s+)?general\s+notes\s*:?\s*(?:\(.*\))?$/i;
+  const heading = /(?:^|\s)general\s+notes\s*:?\s*(?:\(.*\))?$/i;
   const marker = /^((?:[a-z]{1,2}|\d+)[.)]|[•–*-])[ \t]+(?=\S)/i;
   let section: { width: number } | undefined;
   const rows = paragraphs.map((p, i) => {
@@ -327,7 +328,12 @@ export function noteMarkerColumns(paragraphs: readonly NoteParagraph[], size: nu
     const match = marker.exec(text);
     if (!p.list && !match) {
       // Plain paragraphs end the list. Empty spacers preserve its scope.
-      if (text.trim()) section = heading.test(text.trim()) ? { width: textWidth("bold", "WW.", em) } : undefined;
+      const label = text.trim();
+      if (label) {
+        const title = heading.exec(label);
+        section = title && (!title.index || isDrawingSubject(label.slice(0, title.index)))
+          ? { width: textWidth("bold", "WW.", em) } : undefined;
+      }
       return null;
     }
     if (!section || (p.align && p.align !== "left" && p.align !== "justify")) return null;

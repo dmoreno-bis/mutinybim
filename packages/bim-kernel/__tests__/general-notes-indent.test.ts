@@ -1,5 +1,7 @@
 /** @jest-environment node */
 import { strict as assert } from "node:assert";
+import { DISCIPLINE_POINT } from "../src/disciplines/types";
+import { contribute, definePack, PackSet, withPackSet } from "../src/packs";
 import { layoutNote } from "../src/annotation/text-layout";
 import { layoutDraft, textBlockMaskRect, textExtent } from "../src/annotation/text-note";
 import type { NoteParagraph } from "../src/annotation/rich-text";
@@ -97,4 +99,24 @@ test("ordinary list bounds stay unchanged and a second section cannot reflow the
   const together = layoutNote([...first, { runs: [{ text: "MECHANICAL GENERAL NOTES" }] },
     { runs: [{ text: body }], list: { kind: "numbered", level: 0, start: 100000 } }], opts);
   assert.deepEqual(together.lines.filter(l => l.paragraph < 2), layoutNote(first, opts).lines);
+});
+
+test("drawing subjects come from the active discipline registry, with no cross-model leakage", () => {
+  const pack = definePack({ id: "vt", name: "Test lifts", version: "1.0.0", kernel: "^1.5.0" }, [
+    contribute(DISCIPLINE_POINT, [{
+      id: "vt.lifts", label: "Vertical transportation", display: { colour: "#123456" },
+      drawingSubjects: ["Elevator shafts"], group: { id: "transport", label: "Transport" },
+    }]),
+  ]);
+  const indent = (label: string) => layoutNote([
+    { runs: [{ text: label + " General Notes:" }] }, { runs: [{ text: "1. Example" }] },
+  ], { width: 100, height: null, size: 2.38 }).lines[1]?.left ?? 0;
+  assert.equal(indent("Elevator shafts"), 0);
+  withPackSet(PackSet.create([pack]), () => {
+    for (const subject of ["Vertical transportation", "ELEVATOR   SHAFTS", "Transport", "Structural", "Site"]) {
+      assert(indent(subject) > 0, subject);
+    }
+    assert.equal(indent("REFER TO"), 0);
+  });
+  assert.equal(indent("Elevator shafts"), 0);
 });

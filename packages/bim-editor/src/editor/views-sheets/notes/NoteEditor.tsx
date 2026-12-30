@@ -59,10 +59,14 @@ const UnitCase = Extension.create<{ size: number }>({
   name: 'unitCase',
   addProseMirrorPlugins() {
     const size = this.options.size
+    // Selection changes reuse the immutable document. Avoid converting and
+    // measuring every paragraph again on each caret move.
+    let last: { doc: object; marks: DecorationSet } | undefined
     return [
       new Plugin({
         props: {
           decorations: ({ doc }) => {
+            if (last && doc === last.doc) return last.marks
             const found: Decoration[] = []
             const json: unknown = doc.toJSON()
             if (!isNoteDocument(json)) return DecorationSet.empty
@@ -98,7 +102,8 @@ const UnitCase = Extension.create<{ size: number }>({
               for (const [from, to] of unitSymbolRanges(words)) found.push(Decoration.inline(pos + 1 + from, pos + 1 + to, { style: 'text-transform: none' }))
               return false
             })
-            return DecorationSet.create(doc, found)
+            last = { doc, marks: DecorationSet.create(doc, found) }
+            return last.marks
           },
         },
       }),
