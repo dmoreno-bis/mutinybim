@@ -60,6 +60,10 @@ export function useSheetImagesFrom(port: SheetImagesPort, projectId: string, mod
       if (it.figure?.kind === 'image' && it.figure.image.fileId) images.add(it.figure.image.fileId)
       if (it.figure?.kind === 'pdf' && it.figure.pdf.fileId) pages.add(it.figure.pdf.fileId)
     }
+    if (model) for (const view of elementsOfKind(model.elements, 'view')) {
+      const fileId = view.props?.walkPhoto?.image.fileId
+      if (!view.deleted && fileId) images.add(fileId)
+    }
     // Stable key: unrelated edits must not request another file listing.
     return { fileIds: [...images].sort(), pdfFiles: JSON.stringify([...pages].sort()) }
   }, [model])
