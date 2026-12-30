@@ -1,0 +1,84 @@
+/** @jest-environment node */
+import { strict as assert } from "node:assert";
+import { layoutNote } from "../src/annotation/text-layout";
+import { layoutDraft, textBlockMaskRect, textExtent } from "../src/annotation/text-note";
+import type { NoteParagraph } from "../src/annotation/rich-text";
+
+const heading: NoteParagraph = { runs: [{ text: "ELECTRICAL GENERAL NOTES", bold: true, underline: true }], align: "center" };
+const body = "Coordinate all equipment clearances and locations with the owner before installation.";
+const rows: NoteParagraph[] = [
+  heading,
+  ...["A.", "AA.", "12.", "•"].map(marker => ({ runs: [{ text: marker + " " + body }] })),
+  { runs: [{ text: "B", bold: true, underline: true }, { text: ". " }, { text: body, italic: true }] },
+  { runs: [{ text: body }], list: { kind: "numbered", level: 0, start: 100 } },
+  { runs: [{ text: body }], list: { kind: "bullet", level: 0 } },
+];
+
+test("the heading stays unchanged and every marked paragraph uses the same text column after reflow", () => {
+  const original = JSON.stringify(rows);
+  let column: number | undefined;
+  for (const width of [32, 67, 125]) {
+    const opts = { width, height: null, size: 2.38, lineSpacing: 1.2 };
+    const layout = layoutNote(rows, opts);
+    assert.equal(layout.overflow, false);
+    assert.deepEqual(layout.lines.filter(l => !l.paragraph), layoutNote([heading], opts).lines);
+    let bottom = 0;
+    for (const line of layout.lines) {
+      assert(line.top >= bottom - 1e-6);
+      bottom = line.top + line.height;
+      assert(line.right <= width + 1e-6);
+      if (!line.paragraph) continue;
+      column ??= line.left;
+      assert(column > 0);
+      assert.equal(line.pieces.find(p => !p.marker)?.x, column);
+      for (const p of line.pieces.filter(p => p.marker)) assert(p.x + p.width < column);
+    }
+    for (let i = 1; i < rows.length; i++) {
+      const lines = layout.lines.filter(l => l.paragraph === i);
+      assert(lines.length > 1);
+      assert.equal(lines[0]?.pieces[0]?.x, 0);
+      assert(lines.slice(1).every(l => l.pieces.every(p => !p.marker)));
+      assert.equal(lines.flatMap(l => l.pieces).filter(p => !p.marker).map(p => p.text).join(""), body);
+    }
+    const split = layout.lines.find(l => l.paragraph === 5);
+    assert.equal(split?.pieces[0]?.face, "bold");
+    assert.equal(split?.underlines[0]?.x0, 0);
+    assert.equal(split?.pieces.find(p => !p.marker)?.face, "italic");
+  }
+  assert.equal(JSON.stringify(rows), original);
+});
+
+test("drafts include the marker in their bounds and report impossible boxes", () => {
+  const draft = (text: string, width: number, height: number | null = null) =>
+    layoutDraft([heading, { runs: [{ text }] }], { box: { width, height, rotation: 0 }, lineSpacing: 1 }, 2.38);
+  const layout = draft("A. " + body, 45);
+  const block = { itemId: "a", origin: { x: 0, y: 0 }, rotation: 0, layout: { ...layout, lines: layout.lines.filter(l => l.paragraph === 1) } };
+  assert.equal(textExtent(block).left, 0);
+  assert((textBlockMaskRect(block)?.x ?? 0) < 0);
+  assert.equal(draft("AA. " + body + body, 45).lines.find(l => l.paragraph === 1)?.left, block.layout.lines[0]?.left);
+  assert(draft("A. " + body, 45, 8).overflow);
+  assert(draft("A. " + body, 5).overflow);
+  for (const text of ["1.25 mm", "A.C. SUPPLY", "OUTAGES. COORDINATE"]) {
+    assert.equal(draft(text, 45).lines.find(l => l.paragraph === 1)?.left, 0);
+  }
+  assert.equal(layoutNote([{ runs: [{ text: "A. Other diagram" }] }], { width: 45, height: null }).lines[0]?.left, 0);
+});
+
+test("only marked rows within the section move, including prose that ends in general notes", () => {
+  const texts = ["A. Before", "Electrical General Notes:", "B. First", "", "C. Refer to general notes", "LEGEND", "D. After", "Refer to general notes", "E. After"];
+  const result = layoutDraft(texts.map(text => ({ runs: [{ text }] })), { box: { width: 120, height: null, rotation: 0 }, lineSpacing: 1 }, 2.38);
+  assert.deepEqual(result.lines.filter(l => l.left > 0).map(l => l.paragraph), [2, 4]);
+  const name = layoutDraft([{ runs: [{ text: "A. Smith, Project Manager" }] }], { box: { width: 40, height: null, rotation: 0 }, lineSpacing: 1 }, 2.38);
+  assert(name.lines.every(l => l.left === 0));
+});
+
+test("wide parent numbers carry their indent through native sublists", () => {
+  const layout = layoutNote([heading,
+    { runs: [{ text: "Parent" }], list: { kind: "numbered", level: 0, start: 100000 } },
+    { runs: [{ text: "Child" }], list: { kind: "bullet", level: 1 } },
+  ], { width: 90, height: null, size: 2.38 });
+  const parent = layout.lines.find(l => l.paragraph === 1);
+  const child = layout.lines.find(l => l.paragraph === 2);
+  assert(parent && child && child.left > parent.left);
+  assert.equal(child.pieces[0]?.x, parent.left);
+});

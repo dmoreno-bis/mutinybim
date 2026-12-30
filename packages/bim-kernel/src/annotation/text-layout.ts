@@ -312,6 +312,49 @@ export function listMarkers(paragraphs: readonly NoteParagraph[]): Array<string 
   });
 }
 
+/** Standard notes can store the marker as ordinary, even mixed-style text.
+ * Only a General Notes heading starts a section. Never infer it from a name or number.
+ * Both the caret overlay and the drawing use these paper coordinates. */
+export function noteMarkerColumns(paragraphs: readonly NoteParagraph[], size: number, markers = listMarkers(paragraphs)) {
+  const em = emForCapHeight(size);
+  const heading = /^(?:(?:electrical|mechanical|plumbing|fire protection|architectural|structural|civil|site|lighting|power|mep|hvac)\s+)?general\s+notes\s*:?\s*(?:\(.*\))?$/i;
+  const marker = /^((?:[a-z]{1,2}|\d+)[.)]|[•–*-])[ \t]+(?=\S)/i;
+  let active = false;
+  let column = textWidth("bold", "WW.", em);
+  const rows = paragraphs.map((p, i) => {
+    const text = p.runs.map(r => r.text).join("");
+    const match = marker.exec(text);
+    if (!p.list && !match) {
+      // Plain paragraphs end the list. Empty spacers preserve its scope.
+      if (text.trim()) active = heading.test(text.trim());
+      return null;
+    }
+    if (!active || (p.align && p.align !== "left" && p.align !== "justify")) return null;
+    if (p.list) {
+      const width = textWidth("regular", markers[i] ?? "", emForCapHeight(p.runs[0]?.size ?? size));
+      column = Math.max(column, width);
+      return { width, length: 0, body: 0 };
+    }
+    if (!match?.[1]) return null;
+    const length = match[1].length;
+    let remaining = length;
+    let width = 0;
+    for (const run of p.runs) {
+      const part = run.text.slice(0, remaining);
+      width += textWidth(faceOf(run), part, emForCapHeight(run.size ?? size));
+      remaining -= part.length;
+      if (!remaining) break;
+    }
+    column = Math.max(column, width);
+    return { width, length, body: match[0].length };
+  });
+  const indent = column + MARKER_GAP_EM * em;
+  return rows.map((row, i) => {
+    const level = paragraphs[i]?.list?.level ?? 0;
+    return row && { ...row, indent: (level + 1) * indent, markerX: level * indent };
+  });
+}
+
 /** Where a paragraph's text starts: list items indent one step per level, plus one for the marker. */
 export function paragraphIndent(paragraph: NoteParagraph, noteSize: number): number {
   return paragraph.list ? (paragraph.list.level + 1) * NOTE_LIST_INDENT_EM * emForCapHeight(noteSize) : 0;
@@ -334,6 +377,8 @@ export function layoutNote(paragraphs: readonly NoteParagraph[], opts: LayoutOpt
   const spacing = opts.lineSpacing ?? 1;
   const width = opts.width;
   const markers = listMarkers(paragraphs);
+  const columns = noteMarkerColumns(paragraphs, noteSize, markers);
+  let tooNarrow = false;
   const lines: LaidOutLine[] = [];
   const strut = extent(emForCapHeight(noteSize), spacing);
   let y = 0;
@@ -343,14 +388,18 @@ export function layoutNote(paragraphs: readonly NoteParagraph[], opts: LayoutOpt
       const em = emForCapHeight(r.size ?? noteSize);
       return { face: faceOf(r), em, vertical: extent(em, spacing), color: r.color ?? null, underline: Boolean(r.underline) };
     });
-    const indent = paragraphIndent(paragraph, noteSize);
+    const column = columns[pi];
+    const indent = column?.indent ?? paragraphIndent(paragraph, noteSize);
     const avail = Math.max(width - indent, 0);
     const align: NoteAlign = paragraph.align ?? "left";
     const split = tokenize(
       paragraph.runs.map((r, run) => ({ run, text: r.text })),
       styles,
     );
-    const tokens = opts.keepMeasures ? joinMeasures(split, avail) : split;
+    const first = split[0];
+    const prefix = column?.length && first?.kind === "word" && split[1]?.kind === "space" ? first.glyphs : [];
+    const body = prefix.length ? split.slice(2) : split;
+    const tokens = opts.keepMeasures ? joinMeasures(body, avail) : body;
 
     // Lines as glyph lists, with whether each ended at a hard break (not justified).
     const built: Array<{ glyphs: Glyph[]; hard: boolean }> = [];
@@ -398,12 +447,13 @@ export function layoutNote(paragraphs: readonly NoteParagraph[], opts: LayoutOpt
     commit(true);
 
     built.forEach((entry, li) => {
-      const glyphs = entry.glyphs;
+      const markerCount = li === 0 ? prefix.length : 0;
+      const glyphs = markerCount ? [...prefix, ...entry.glyphs] : entry.glyphs;
       let end = glyphs.length;
       while (end > 0 && glyphs[end - 1]?.ch === " ") end--;
       let natural = 0;
       let spaces = 0;
-      for (const g of glyphs.slice(0, end)) {
+      for (const g of glyphs.slice(markerCount, end)) {
         natural += g.w;
         if (g.ch === " ") spaces++;
       }
@@ -431,15 +481,19 @@ export function layoutNote(paragraphs: readonly NoteParagraph[], opts: LayoutOpt
 
       const pieces: GlyphPiece[] = [];
       const underlines: UnderlineBar[] = [];
-      let x = indent + offset;
-      const left = x;
+      const left = indent + offset;
+      let x = markerCount ? 0 : left;
       let piece: { text: string; printed: string[]; x: number; width: number; run: number } | null = null;
-      const pushPiece = () => {
+      const pushPiece = (marker = false) => {
         const s = piece ? styles[piece.run] : undefined;
-        if (piece && s && piece.text.length > 0) pieces.push({ ...wordsOfPiece(piece.text, piece.printed), x: piece.x, baseline, width: piece.width, face: s.face, em: s.em, color: s.color });
+        if (piece && s && piece.text.length > 0) pieces.push({ ...wordsOfPiece(piece.text, piece.printed), x: piece.x, baseline, width: piece.width, face: s.face, em: s.em, color: s.color, ...(marker ? { marker: true } : {}) });
         piece = null;
       };
       for (let i = 0; i < glyphs.length; i++) {
+        if (markerCount && i === markerCount) {
+          pushPiece(true);
+          x = left;
+        }
         const g = glyphs[i];
         if (!g) continue;
         // A justified space ends the piece: the writers place each piece, so stretched gaps stay exact.
@@ -451,7 +505,7 @@ export function layoutNote(paragraphs: readonly NoteParagraph[], opts: LayoutOpt
           if (prior && next && sameStyle(prior, next)) piece.run = g.run;
         }
         if (!piece || piece.run !== g.run) {
-          pushPiece();
+          pushPiece(i < markerCount);
           piece = { text: "", printed: [], x, width: 0, run: g.run };
         }
         piece.text += g.ch;
@@ -469,10 +523,12 @@ export function layoutNote(paragraphs: readonly NoteParagraph[], opts: LayoutOpt
       const right = left + natural + stretch * spaces;
 
       // Underlines span each underlined run's printed glyphs (trailing spaces at the edge excluded).
-      let cursor = indent + offset;
+      let cursor = markerCount ? 0 : left;
+      if (column && right > width + EPS) tooNarrow = true;
       for (let i = 0; i < glyphs.length; i++) {
         const g = glyphs[i];
         if (!g) continue;
+        if (i === markerCount) cursor = left;
         const s = styles[g.run];
         const w = g.w + (g.ch === " " && i < end ? stretch : 0);
         if (s?.underline && i < end) {
@@ -494,7 +550,7 @@ export function layoutNote(paragraphs: readonly NoteParagraph[], opts: LayoutOpt
         const first = paragraph.runs[0];
         const em = emForCapHeight(first?.size ?? noteSize);
         const mw = textWidth("regular", marker, em);
-        pieces.unshift({ ...wordsOfPiece(marker, layoutCharacters(marker)), x: indent - em * MARKER_GAP_EM - mw, baseline, width: mw, face: "regular", em, color: first?.color ?? null, marker: true });
+        pieces.unshift({ ...wordsOfPiece(marker, layoutCharacters(marker)), x: column?.markerX ?? (indent - em * MARKER_GAP_EM - mw), baseline, width: mw, face: "regular", em, color: first?.color ?? null, marker: true });
       }
       lines.push({ paragraph: pi, top, height, baseline, left, right, pieces, underlines });
     });
@@ -503,7 +559,7 @@ export function layoutNote(paragraphs: readonly NoteParagraph[], opts: LayoutOpt
   const contentHeight = y;
   const height = opts.height ?? contentHeight;
   const fitting = opts.height === null ? lines : lines.filter((l) => l.top + l.height <= height + 1e-3);
-  return { width, height, contentHeight, lines: fitting, overflow: fitting.length < lines.length };
+  return { width, height, contentHeight, lines: fitting, overflow: tooNarrow || fitting.length < lines.length };
 }
 
 /** A rendered piece now has one character per printed glyph, including both letters of SS. */

@@ -176,7 +176,7 @@ export function textExtent(block: TextBlock): { readonly left: number; readonly 
   const lines = block.layout.lines.filter((l) => l.pieces.some((p) => p.text.trim().length > 0));
   if (lines.length === 0) return { left: 0, right: block.layout.width, top: 0, bottom: block.layout.height };
   return {
-    left: Math.min(...lines.map((l) => l.left)),
+    left: Math.min(...lines.map((l) => l.pieces[0]?.x ?? l.left)),
     right: Math.max(...lines.map((l) => l.right)),
     top: Math.min(...lines.map((l) => l.top)),
     bottom: Math.max(...lines.map((l) => l.top + l.height)),
@@ -267,7 +267,7 @@ export function textBlockMaskRect(block: TextBlock): { readonly x: number; reado
   let minY = Infinity;
   let maxY = -Infinity;
   for (const l of nonEmpty) {
-    if (l.left < minX) minX = l.left;
+    minX = Math.min(minX, l.pieces[0]?.x ?? l.left);
     if (l.right > maxX) maxX = l.right;
     if (l.top < minY) minY = l.top;
     if (l.top + l.height > maxY) maxY = l.top + l.height;
