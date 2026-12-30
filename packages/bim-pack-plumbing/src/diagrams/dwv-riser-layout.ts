@@ -1135,7 +1135,11 @@ export function layoutDwvRiser(roots: readonly DiagramNode[], levels: readonly R
     const outTitle = drainRoot.lines[0]?.text ?? drainRoot.service.replace(/_/g, " ").toUpperCase();
     const outfallMeta = outfallNode ? getPlumbingNodeMeta(outfallNode) : undefined;
     const outSub = outfallNode
-      ? `${outfallMeta?.outfallText ?? "TO SEWER"} (${(outfallNode as DiagramNode).name.toUpperCase()})`
+      ? (() => {
+          const base = outfallMeta?.outfallText ?? "TO SEWER";
+          const tag = (outfallNode as DiagramNode).name.trim().toUpperCase();
+          return !tag || tag === base ? base : `${base} (${tag})`;
+        })()
       : greaseInterceptorNode && drainRoot.service === "grease_waste"
         ? `TO SEWER VIA ${(greaseInterceptorNode as DiagramNode).name.toUpperCase()}`
         : (drainRoot.lines[1]?.text ?? dm.defaultOutfall);
