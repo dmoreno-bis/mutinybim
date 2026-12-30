@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { MAX_STAGE_NAME, MAX_SEGMENTS, MAX_DEPENDENCIES, MAX_LAG_DAYS } from "../construction/stage-limits";
 import { takesStage } from "../construction/commands";
 import { constructionStages } from "../construction/members";
 import { isPlannedDate } from "../construction/stage-dates";
@@ -25,10 +26,6 @@ import type {
  */
 
 export const IMPORT_WORK_SCHEDULE_DETAILS_NAMED = 20;
-const MAX_STAGE_NAME = 80;
-const MAX_SEGMENTS = 24;
-const MAX_DEPENDENCIES = 40;
-const MAX_LAG_DAYS = 3650;
 
 function ifcGlobalIdOf(r: BimElement): string | undefined {
   if (!("provenance" in r)) return undefined;
@@ -69,7 +66,32 @@ function baselineDatesOf(task: ImportWorkTask): BaselineDates | null {
   return { start, finish };
 }
 
+/** Index identifiers and names without choosing between duplicate matches. A
+ * segment cannot be referenced as a predecessor or controlled independently. */
+function indexTasks(schedules: readonly ImportWorkSchedule[]) {
+  const byIdent = new Map<string, ImportWorkTask | null>();
+  const byName = new Map<string, ImportWorkTask | null>();
+  const referenced = new Set<string>();
+  const seen = new Set<ImportWorkTask>();
+  const index = (task: ImportWorkTask) => {
+    if (seen.has(task)) return;
+    seen.add(task);
+    for (const link of task.predecessors) referenced.add(link.predecessorId);
+    const ident = task.identification?.trim();
+    const key = task.name?.trim().toLowerCase();
+    if (ident) byIdent.set(ident, byIdent.has(ident) ? null : task);
+    if (key) byName.set(key, byName.has(key) ? null : task);
+    for (const child of task.nestedTasks) index(child);
+  };
+  for (const schedule of schedules) for (const task of schedule.tasks) {
+    referenced.add(task.sourceId);
+    index(task);
+  }
+  return { byIdent, byName, referenced };
+}
+
 function isSplitSegmentChild(child: ImportWorkTask): boolean {
+  if (child.completion !== null || child.invalidCompletion !== undefined) return false;
   if (child.isMilestone || child.nestedTasks.length > 0 || child.assignedProductIds.length > 0 || child.predecessors.length > 0) return false;
   const start = validDate(child.start);
   const finish = validDate(child.finish);
@@ -157,20 +179,20 @@ export function storeImportedWorkSchedule(input: {
     };
   }
 
-  // Index baseline tasks by identification first, then unique lower-case name.
-  const baselineByIdent = new Map<string, BaselineDates>();
-  const baselineByName = new Map<string, BaselineDates | null>();
-  const indexBaseline = (task: ImportWorkTask) => {
-    const dates = baselineDatesOf(task);
-    if (dates) {
-      const ident = task.identification?.trim();
-      if (ident && !baselineByIdent.has(ident)) baselineByIdent.set(ident, dates);
-      const key = task.name?.trim().toLowerCase();
-      if (key) baselineByName.set(key, baselineByName.has(key) ? null : dates);
+  const primary = indexTasks(primaries);
+  const baseline = indexTasks(baselines);
+  // Match uniquely on both sides. Names may fill a missing identification,
+  // but never override conflicting or ambiguous identifiers.
+  const baselineFor = (task: ImportWorkTask): BaselineDates | null => {
+    const ident = task.identification?.trim();
+    if (ident && baseline.byIdent.has(ident)) {
+      const candidate = baseline.byIdent.get(ident);
+      return candidate && primary.byIdent.get(ident) === task ? baselineDatesOf(candidate) : null;
     }
-    for (const child of task.nestedTasks) indexBaseline(child);
+    const key = task.name?.trim().toLowerCase();
+    const candidate = key && primary.byName.get(key) === task ? baseline.byName.get(key) : null;
+    return candidate && !(ident && candidate.identification?.trim()) ? baselineDatesOf(candidate) : null;
   };
-  for (const b of baselines) for (const t of b.tasks) indexBaseline(t);
 
   // Flatten tasks into stages: split-segment leaf children attach to their parent stage's `segments`;
   // nested WBS sub-tasks with own links, products, milestones, or deeper nesting become stages in WBS order.
@@ -210,18 +232,16 @@ export function storeImportedWorkSchedule(input: {
     const stageId = allocateStageId(task.sourceId);
     taskToStageId.set(task.sourceId, stageId);
 
-    const canBeSplitSegments = !task.isMilestone && task.nestedTasks.length > 0 && task.nestedTasks.every(isSplitSegmentChild);
+    const canBeSplitSegments = !task.isMilestone && task.nestedTasks.length > 0 && task.nestedTasks.length <= MAX_SEGMENTS
+      && task.nestedTasks.every((child) => isSplitSegmentChild(child) && !primary.referenced.has(child.sourceId) && !baselineFor(child));
     if (canBeSplitSegments) {
       const segs: StageSegment[] = [];
-      for (const child of task.nestedTasks.slice(0, MAX_SEGMENTS)) {
+      for (const child of task.nestedTasks) {
         const start = validDate(child.start);
         const finish = validDate(child.finish);
         if (!start || !finish) continue;
         const label = trimLabel(child.name);
         segs.push({ start, finish, ...(label ? { label } : {}) });
-      }
-      if (task.nestedTasks.length > MAX_SEGMENTS) {
-        extraNotes.push(`Task "${task.name?.trim() || task.sourceId}" has ${task.nestedTasks.length} nested segments; kept the first ${MAX_SEGMENTS}.`);
       }
       planned.push({ task, stageId, segments: segs });
       return;
@@ -292,10 +312,7 @@ export function storeImportedWorkSchedule(input: {
       plannedFinish = finish;
     }
 
-    // Baseline dates paired from any baseline work schedule.
-    const ident = task.identification?.trim();
-    const matchedBaseline = (ident ? baselineByIdent.get(ident) : undefined)
-      ?? (task.name ? (baselineByName.get(task.name.trim().toLowerCase()) ?? undefined) : undefined);
+    const matchedBaseline = baselineFor(task);
     let baselineStart: string | undefined;
     let baselineFinish: string | undefined;
     if (matchedBaseline) {
@@ -331,7 +348,7 @@ export function storeImportedWorkSchedule(input: {
         continue;
       }
       if (seq.lagDays === null || !Number.isInteger(seq.lagDays) || Math.abs(seq.lagDays) > MAX_LAG_DAYS) {
-        noteLeftOutLink(task.sourceId, seq.predecessorId, "its lag is not a whole number of calendar days from -3650 to 3650");
+        noteLeftOutLink(task.sourceId, seq.predecessorId, `its lag is not a whole number of calendar days from -${MAX_LAG_DAYS} to ${MAX_LAG_DAYS}`);
         continue;
       }
       const key = `${predStageId}|${seq.type}|${seq.lagDays}`;

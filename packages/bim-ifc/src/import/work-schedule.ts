@@ -68,7 +68,9 @@ function parseLagDays(file: StepFile, token: StepToken | undefined): number | nu
   const lag = file.entities.get(token.id);
   if (!lag || lag.type !== "IFCLAGTIME") return null;
   const lagValue = lag.args[3];
-  if (!lagValue || lagValue.kind === "null") return 0;
+  // A working day depends on a calendar. Only elapsed durations can be
+  // translated directly into the kernel's calendar-day dependency.
+  if (enumVal(lag.args[4]) !== "ELAPSEDTIME") return null;
   const duration = str(lagValue);
   if (duration !== null) return parseIsoLagDays(duration);
   return null;
@@ -84,24 +86,19 @@ export function readWorkSchedules(
   if (scheduleEntities.length === 0) return [];
 
   // Control -> top-level tasks (in file order, deduplicated).
-  const controlledBy = new Map<number, number[]>();
-  const controlledSeen = new Map<number, Set<number>>();
+  const controlledBy = new Map<number, Set<number>>();
   for (const rel of all("IFCRELASSIGNSTOCONTROL")) {
     const controlId = refs(rel.args[6])[0];
     if (controlId === undefined) continue;
     if (file.entities.get(controlId)?.type !== "IFCWORKSCHEDULE") continue;
-    let list = controlledBy.get(controlId);
-    let seen = controlledSeen.get(controlId);
-    if (!list || !seen) {
-      list = [];
+    let seen = controlledBy.get(controlId);
+    if (!seen) {
       seen = new Set();
-      controlledBy.set(controlId, list);
-      controlledSeen.set(controlId, seen);
+      controlledBy.set(controlId, seen);
     }
     for (const objId of refs(rel.args[4])) {
       if (file.entities.get(objId)?.type !== "IFCTASK" || seen.has(objId)) continue;
       seen.add(objId);
-      list.push(objId);
     }
   }
 
@@ -171,8 +168,8 @@ export function readWorkSchedules(
     }
   }
 
-  const readTask = (taskId: number, visiting: Set<number>, depth: number): ImportWorkTask | null => {
-    if (depth > MAX_NEST_DEPTH || visiting.has(taskId)) return null;
+  const readTask = (taskId: number, roots: ReadonlySet<number>, seen: Set<number>, depth: number): ImportWorkTask | null => {
+    if (depth > MAX_NEST_DEPTH || seen.has(taskId)) return null;
     const entity = file.entities.get(taskId);
     if (!entity || entity.type !== "IFCTASK") return null;
     const sourceId = gid(taskId);
@@ -202,13 +199,13 @@ export function readWorkSchedules(
       }
     }
 
-    visiting.add(taskId);
+    seen.add(taskId);
     const children: ImportWorkTask[] = [];
     for (const childId of nestedChildren.get(taskId) ?? []) {
-      const child = readTask(childId, visiting, depth + 1);
+      if (roots.has(childId)) continue;
+      const child = readTask(childId, roots, seen, depth + 1);
       if (child) children.push(child);
     }
-    visiting.delete(taskId);
 
     return {
       sourceId,
@@ -231,9 +228,11 @@ export function readWorkSchedules(
     const sourceId = gid(ws.id);
     if (!sourceId) continue;
     const tasks: ImportWorkTask[] = [];
-    const visiting = new Set<number>();
-    for (const taskId of controlledBy.get(ws.id) ?? []) {
-      const task = readTask(taskId, visiting, 0);
+    // Each task occurs once per schedule, including files that also control nested tasks directly.
+    const seen = new Set<number>();
+    const roots = controlledBy.get(ws.id) ?? new Set<number>();
+    for (const taskId of roots) {
+      const task = readTask(taskId, roots, seen, 0);
       if (task) tasks.push(task);
     }
     schedules.push({

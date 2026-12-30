@@ -536,4 +536,49 @@ describe("later step 3: IFC work schedule import & full round-trip (#2306)", () 
     expect(blocked.report.workSchedule?.stages).toBe(0);
     expect(blocked.report.notes).toContainEqual("Left the file's work schedule in the linked file: the server can't store construction stages yet.");
   });
+
+  it("preserves outgoing-only task links and child progress without turning working days into elapsed days", () => {
+    const t = IfcText.start("mm");
+    t.storey("Level 1", 0);
+    const task = (name: string, progress = "$") => {
+      const time = t.add("IFCTASKTIME", `$,$,$,.ELAPSEDTIME.,'P2D','2027-05-01T00:00:00','2027-05-03T00:00:00',$,$,$,$,$,$,$,$,$,$,$,$,${progress}`);
+      return t.add("IFCTASK", `${t.guid()},$,'${name}',$,$,'${name}',$,$,$,.F.,$,#${time},.CONSTRUCTION.`);
+    };
+    const root = task("Structure"), form = task("Form"), pour = task("Pour");
+    const work = task("Finishes"), paint = task("Paint", "0.25"), inspect = task("Inspect");
+    const ws = t.add("IFCWORKSCHEDULE", `${t.guid()},$,'Master',$,$,$,'2027-04-01T00:00:00',$,$,$,$,'2027-05-01T00:00:00','2027-05-31T00:00:00',.PLANNED.`);
+    t.add("IFCRELASSIGNSTOCONTROL", `${t.guid()},$,$,$,(#${root},#${pour},#${work},#${inspect}),$,#${ws}`);
+    t.add("IFCRELNESTS", `${t.guid()},$,$,$,#${root},(#${form},#${inspect})`);
+    t.add("IFCRELNESTS", `${t.guid()},$,$,$,#${work},(#${paint})`);
+    t.add("IFCRELSEQUENCE", `${t.guid()},$,$,$,#${form},#${pour},$,.FINISH_START.,$`);
+    const lag = t.add("IFCLAGTIME", "$,$,$,IFCDURATION('P2D'),.WORKTIME.");
+    t.add("IFCRELSEQUENCE", `${t.guid()},$,$,$,#${pour},#${work},#${lag},.FINISH_START.,$`);
+    const source = readIfcSource(t.text(), { sourceId: "ext", label: "External WBS", disciplines: ["architecture"] });
+    const plan = planIfcImport(source, { model: hostModel(), referenceId: "ref", sourceKey: "ext" });
+    const stages = plan.records.filter((r) => r.kind === "construction_stage");
+    expect(stages.map((s) => s.stage.name)).toEqual(["Structure", "Form", "Pour", "Finishes", "Paint", "Inspect"]);
+    expect(stages[2]?.stage.dependencies).toEqual([{ predecessorId: stages[1]?.id, type: "FS" }]);
+    expect(stages[3]?.stage.dependencies).toBeUndefined();
+    expect(stages[4]?.stage.percentComplete).toBe(25);
+    expect(plan.report.workSchedule).toMatchObject({ sequences: 1, linksLeftOut: 1, completions: 1 });
+  });
+
+  it("retains every task when a split exceeds the native segment limit and rejects ambiguous baselines", () => {
+    const t = IfcText.start("mm");
+    t.storey("Level 1", 0);
+    const time = t.add("IFCTASKTIME", "$,$,$,.ELAPSEDTIME.,'P2D','2027-05-01T00:00:00','2027-05-03T00:00:00',$,$,$,$,$,$,$,$,$,$,$,$,$");
+    const task = (name: string, id: string) => t.add("IFCTASK", `${t.guid()},$,'${name}',$,$,'${id}',$,$,$,.F.,$,#${time},.CONSTRUCTION.`);
+    const root = task("Walls", "W");
+    const children = Array.from({ length: 25 }, (_, i) => `#${task(`Wall ${i}`, `W.${i}`)}`);
+    t.add("IFCRELNESTS", `${t.guid()},$,$,$,#${root},(${children.join(",")})`);
+    const schedule = (type: string, tasks: number[]) => {
+      const ws = t.add("IFCWORKSCHEDULE", `${t.guid()},$,'Schedule',$,$,$,'2027-04-01T00:00:00',$,$,$,$,'2027-05-01T00:00:00','2027-05-31T00:00:00',.${type}.`);
+      t.add("IFCRELASSIGNSTOCONTROL", `${t.guid()},$,$,$,(${tasks.map((id) => `#${id}`).join(",")}),$,#${ws}`);
+    };
+    schedule("PLANNED", [root]);
+    schedule("BASELINE", [task("Walls", "W"), task("Another baseline", "W"), task("Wall 4", "Other")]);
+    const source = readIfcSource(t.text(), { sourceId: "ext", label: "External WBS", disciplines: ["architecture"] });
+    const plan = planIfcImport(source, { model: hostModel(), referenceId: "ref", sourceKey: "ext" });
+    expect(plan.report.workSchedule).toMatchObject({ stages: 26, segments: 0, baselineDates: 0 });
+  });
 });
