@@ -21,12 +21,14 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`rendering.realisticView`](#renderingrealisticview): Creates a saved perspective 3D view with `visualStyle: "realistic"`, exact eye/target camera coordinates, and optional persisted lighting/atmosphere (lightingPreset, localTimeHours, dayOfYear, exposureOffset, or full ViewAtmosphere).
 - [`rendering.showcaseRelease`](#renderingshowcaserelease): On hosted Main, the owner can inspect status, save a private snapshot, publish or unpublish it.
 - [`rendering.showcaseSnapshot`](#renderingshowcasesnapshot): Prepare the read-only walk for a showcase release from the whole working model.
+- [`rendering.walkStart`](#renderingwalkstart): Preview where Walk starts and which way it faces in the whole building.
 - [`rendering.walkMap`](#renderingwalkmap): Read the floor plan on the Walk minimap at a foot elevation above project zero.
 - [`rendering.walkthroughPreset`](#renderingwalkthroughpreset): Creates a saved realistic eye-level walkthrough 3D view centered inside a room or space (default 1.68 m eye height) ready for first-person Game Walk.
 - [`rendering.exportGlbSummary`](#renderingexportglbsummary): Builds a kernel glTF 2.0 binary (.glb) mesh scene for the model, level, or element subset and returns byte/node/material/triangle counts and optional capped base64.
 - [`rendering.visualAssets`](#renderingvisualassets): Lists registered 3D visual assets from every trade with compact details.
 - [`rendering.visualAsset`](#renderingvisualasset): Resolves one registered `kernel.visual_asset` entry by id or case-insensitive name, including its full `.glb`/`.gltf` URI and dimensions.
 - [`rendering.attachLibraryAsset`](#renderingattachlibraryasset): Attaches a registered visual asset to an existing `part_type` by asset id.
+- [`rendering.reviewAssetIntake`](#renderingreviewassetintake): Looks over products and their pictures before anything goes into the model, and changes nothing.
 - [`rendering.solarPosition`](#renderingsolarposition): Computes deterministic solar altitude, azimuth, sunrise, and sunset for the model's georeferenced site location and True North.
 - [`rendering.setSiteContext`](#renderingsetsitecontext): Authors georeferenced site visual context on the model's SiteElement: terrain-draped imagery, surrounding context massing blocks, and GPU-instanced site scatter groups (trees, bollards, vegetation).
 - [`rendering.setViewAtmosphere`](#renderingsetviewatmosphere): Persists or clears saved 3D lighting, solar date/time, HDRI environment, exposure offset, emitter dimmer/CCT, and site-context visibility (`ViewAtmosphere`) on an existing saved 3D view.
@@ -722,6 +724,42 @@ export default defineScript({
 
 </details>
 
+## rendering.walkStart
+
+Preview where Walk starts and which way it faces in the whole building. Place 0 is the central spot. Try 0 through 15 for the usual entry positions. Returns the room or floor id, elevation and plan points at and toward in millimetres, or null without a room or slab. Checks the standard body width against the outline. Furniture, view crops and saved cameras are outside this preview. Needs reads: { all: true }.
+
+```ts
+walkStart(ctx: ScriptContext, place?: number): RenderingWalkStart | null
+```
+
+Topics: walk start, starting position, walk direction, walk heading, walk entry, walk together, walkthrough
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Inspect the floor plan shown in the corner during Walk. Run with npm run example -- walk-map --showcase. */
+import { defineScript, rendering, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {
+    height: { type: "number", default: 0, label: "Elevation at your feet above project zero (m)" },
+  },
+  run(ctx, { height }) {
+    ctx.report("Whole-building Walk starts (mm)", [0, 1].map(place => rendering.walkStart(ctx, place)));
+    const plan = rendering.walkMap(ctx, units.m(height));
+    ctx.report("Walk map", plan ? {
+      floor: plan.name, elevationMm: plan.elevationMm, boundsMm: plan.bounds,
+      slabs: plan.floors.length, rooms: plan.rooms.length, wallRuns: plan.walls.length,
+    } : "No floor plan in this model.");
+  },
+});
+```
+
+</details>
+
 ## rendering.walkMap
 
 Read the floor plan on the Walk minimap at a foot elevation above project zero. Returns slab and room outlines, wall segments with door gaps and bounds in project millimetres (x east, y north), or null without plan geometry. Needs reads: { all: true }. Only the live viewer adds your heading and other walkers’ initials during a meeting.
@@ -746,6 +784,7 @@ export default defineScript({
     height: { type: "number", default: 0, label: "Elevation at your feet above project zero (m)" },
   },
   run(ctx, { height }) {
+    ctx.report("Whole-building Walk starts (mm)", [0, 1].map(place => rendering.walkStart(ctx, place)));
     const plan = rendering.walkMap(ctx, units.m(height));
     ctx.report("Walk map", plan ? {
       floor: plan.name, elevationMm: plan.elevationMm, boundsMm: plan.bounds,
@@ -903,6 +942,73 @@ export default defineScript({
     b.box({ length: units.mm(1800), width: units.mm(960), height: units.mm(2280) });
     ctx.edit({ type: "save_part_types", types: [{ typeId: "studio:switchgear@1", definition: b.build() }] });
     rendering.attachLibraryAsset(ctx, "studio:switchgear@1", "electrical.switchgear_cabinet");
+  },
+});
+```
+
+</details>
+
+## rendering.reviewAssetIntake
+
+Looks over products and their pictures before anything goes into the model, and changes nothing. Each record names the maker, SKU, revision and source, and can add the rights to its picture, the part type that stands for it, the fingerprint of the picture that was looked at, its size, its ratings and the part type it would replace. `hold`: no rights shown, two records for one product (case, spaces, dashes, underscores, dots and slashes in SKUs don't count), a part type that isn't here, or a picture that isn't the one looked at. `review`: a size or rating without a source, a picture nobody fingerprinted, placed parts that would change, or ports the replacement removes or changes. `clear`: nothing here stands against it. `placed` lists the parts of that type for quantities. `replacement` lists the placed parts, the connected ones, and each port lost or added. Both types must be present to compare their resolved ports. A picture never gives a size, a port or a rating. The records are the script's: nothing is stored. Needs `reads: { all: true }`.
+
+```ts
+reviewAssetIntake(ctx: ScriptContext, spec: AssetIntakeSpec): AssetIntakeReview
+```
+
+Topics: rendering, visual asset, asset intake, product catalog, sku, duplicate sku, license, rights, permission, manufacturer, revision, fingerprint, verified dimensions, ratings, replace a product, substitution, connectors
+
+Search phrases: check a product before adding it to the model, do we have the rights to this 3D model, what changes if we swap this product
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Look over products before they go into the model.
+ *
+ * Saves two sample basin types and places two of the first. Then it reviews records for products someone sent in: one
+ * with its rights, size and rating sourced, one entered twice under two spellings of its SKU, one nobody has the
+ * rights to, and one that would take the place of the two basins and lose their hot water port.
+ *
+ * The maker, SKUs, sizes and ratings are made up. In your own script, read the records from the list you keep, and
+ * act only on the ones a person has settled. The review itself changes nothing.
+ */
+import { defineScript, rendering, units, type AssetIntakeRecord } from "@permitzip/bim-script";
+
+const port = (id: string, systemKind: "domestic_cold_water" | "domestic_hot_water" | "sanitary", x: number, diameter: number) => ({
+  id, label: id, domain: "pipe" as const, systemKind, position: [x, 0, 500] as [number, number, number], direction: [0, 0, -1] as [number, number, number], shape: "round" as const, diameter, flowDirection: "in" as const,
+});
+const basin = (typeName: string, connectors: ReturnType<typeof port>[]) => ({
+  category: "plumbing_fixture" as const, familyName: "Sample basin", typeName, typeParams: [], typeValues: {}, instanceParams: [], tagFields: ["mark"], connectors,
+  geometry: [{ kind: "box" as const, center: [0, 0, 800] as [number, number, number], size: [500, 400, 150] as [number, number, number] }], symbol: [{ kind: "rect" as const, center: [0, 0] as [number, number], size: [500, 400] as [number, number] }], source: { kind: "script" as const, key: "asset-intake" },
+});
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const level = ctx.model.levels()[0];
+    if (!level) return;
+    const cold = port("cold", "domestic_cold_water", -100, 12.7), hot = port("hot", "domestic_hot_water", 100, 12.7), waste = port("waste", "sanitary", 0, 31.75);
+    ctx.edit({ type: "save_part_types", types: [{ typeId: "intake:basin-a@1", definition: basin("A", [cold, hot, waste]) }, { typeId: "intake:basin-b@1", definition: basin("B", [cold, waste]) }] });
+    for (const n of [1, 2]) ctx.edit({ type: "place_part", partId: `intake-basin-${n}`, typeId: "intake:basin-a@1", levelId: level.id, mark: `BA-${n}`, position: { x: -120_000 + n * 1000, y: -120_000 }, offsetMm: 0 });
+
+    const rights = { license: "Used with written permission", holder: "Sample Maker", evidence: "Letter of 2026-12-01" };
+    const size = { width: units.mm(500), depth: units.mm(400), height: units.mm(150), basis: "verified" as const, source: "Data sheet A, page 2" };
+    const common = { maker: "Sample Maker", revision: "3", source: "Supplier list, December" };
+    const records: AssetIntakeRecord[] = [
+      { ...common, sku: "SB-100", rights, size, partType: "intake:basin-a@1", ratings: [{ name: "Flow", value: "4.5 L/min", basis: "verified", source: "Data sheet A, page 3" }] },
+      { ...common, sku: "SB-200", rights, size },
+      { ...common, sku: "sb 200", revision: "2", rights, size },
+      { ...common, sku: "SB-300", size },
+      { ...common, sku: "SB-400", rights, size: { ...size, basis: "illustrative" }, partType: "intake:basin-b@1", replaces: "intake:basin-a@1" },
+    ];
+    const review = rendering.reviewAssetIntake(ctx, { records });
+    ctx.report("Records", review.records.map((r) => ({ sku: r.sku, status: r.status, placed: r.placed.length, why: r.notes.map((n) => n.detail) })));
+    ctx.report("Not checked", review.notChecked);
+    ctx.note({ publicNote: "Placed two sample basins and reviewed five product records. Replaced nothing." });
   },
 });
 ```

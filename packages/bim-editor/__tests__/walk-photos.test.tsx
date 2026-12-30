@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { act, fireEvent, render, screen } from '@testing-library/react'
-import { asElementId, type ViewElement } from '@permitzip/bim-kernel'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type { EditorDataHost } from '@permitzip/bim-editor-host'
+import { useSheetImagesFrom } from '../src/editor/views-sheets/use-sheet-images'
+import { ProjectPhotos } from '../src/editor/walk/WalkPhotos'
+import { asElementId, type ModelState, type ViewElement } from '@permitzip/bim-kernel'
 import { WalkInspection } from '../src/editor/walk/WalkInspection'
 import { photoCommand, walkPicture, type WalkPhotos } from '../src/editor/views-sheets/project-photos'
 import { startsGameWalk } from '../src/editor/views-sheets/view-camera-memory'
@@ -81,4 +84,35 @@ test('a reader can preview nearby photos and choose a viewpoint without moving o
   expect(icon).toHaveAttribute('hidden')
   page.unmount()
   expect(release).toHaveBeenCalled()
+})
+
+test('requests a link only while previewing and never reuses one after an access or project change', async () => {
+  let allowed = true
+  const link = jest.fn(async ({ projectId }: { projectId: string }) => {
+    const ok = projectId === 'a' && allowed
+    const body = ok ? { download_url: '/private/photo' } : { error: 'No access' }
+    return { ok, status: ok ? 200 : 403, json: async () => body, text: async () => JSON.stringify(body) }
+  })
+  const port = { link } as unknown as EditorDataHost['sheetImages']
+  const model = { modelId: 'model', elements: { [view.id]: { ...view, kind: 'view' } } } as unknown as ModelState
+  function Album({ project }: { project: string }) {
+    const pictures = useSheetImagesFrom(port, project, model)
+    return <ProjectPhotos album={{ images: pictures, views: [view], open: jest.fn() }} />
+  }
+  const page = render(<Album project="a" />)
+  const open = () => fireEvent.click(screen.getByRole('button', { name: 'Photos (1)' }))
+  expect(link).not.toHaveBeenCalled()
+  open()
+  const picture = await screen.findByRole('button', { name: view.name })
+  await waitFor(() => expect(picture.querySelector('img')).toHaveAttribute('src', '/private/photo'))
+  page.rerender(<Album project="b" />)
+  expect(picture.querySelector('img')).toBeNull()
+  expect(await screen.findByText('Photo unavailable')).toBeVisible()
+  page.rerender(<Album project="a" />)
+  await waitFor(() => expect(picture.querySelector('img')).toHaveAttribute('src', '/private/photo'))
+  fireEvent.click(picture)
+  allowed = false
+  open()
+  expect(await screen.findByText('Photo unavailable')).toBeVisible()
+  expect(link).toHaveBeenCalledTimes(4)
 })

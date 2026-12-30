@@ -10,14 +10,15 @@ import { Button } from '@permitzip/bim-ui'
 import type { Point3, ViewElement } from '@permitzip/bim-kernel'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../../ui/dialog'
 import type { WalkPhotos } from '../views-sheets/project-photos'
-import type { SheetImages } from '../views-sheets/use-sheet-images'
+import { usePicturePreview, type SheetImages } from '../views-sheets/use-sheet-images'
 
 function Picture({ view, images, full = false }: { view: ViewElement; images: SheetImages; full?: boolean }) {
   const [failed, setFailed] = useState<string>()
   const image = view.props?.walkPhoto?.image
+  const preview = usePicturePreview(images, image?.fileId)
   if (!image) return null
-  const src = image.fileId ? images.url(image.fileId) : image.uri
-  const missing = (failed && failed === src) || (image.fileId && images.errors.has(image.fileId))
+  const src = image.fileId ? preview.url : image.uri
+  const missing = (failed && failed === src) || preview.unavailable
   if (!src || missing) return (
     <span className="grid aspect-video place-items-center bg-muted p-3 text-sm">{missing ? 'Photo unavailable' : 'Loading photo…'}</span>
   )

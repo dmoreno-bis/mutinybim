@@ -16,6 +16,8 @@ const PICTURES = 'Pictures on sheets'
 export interface SheetImages {
   /** A loaded picture's URL for the screen; null while it loads or when it couldn't be read. */
   readonly url: (fileId: string) => string | null
+  /** Ask the host again when opening a preview, without warming a link for every project image. */
+  readonly preview?: (fileId: string, signal: AbortSignal) => Promise<string>
   /** Why a picture couldn't be read (gone, no access), by file id. */
   readonly errors: ReadonlyMap<string, string>
   /** Bytes for Print PDF and the printed preview. */
@@ -59,10 +61,6 @@ export function useSheetImagesFrom(port: SheetImagesPort, projectId: string, mod
       if (it.deleted) continue
       if (it.figure?.kind === 'image' && it.figure.image.fileId) images.add(it.figure.image.fileId)
       if (it.figure?.kind === 'pdf' && it.figure.pdf.fileId) pages.add(it.figure.pdf.fileId)
-    }
-    if (model) for (const view of elementsOfKind(model.elements, 'view')) {
-      const fileId = view.props?.walkPhoto?.image.fileId
-      if (!view.deleted && fileId) images.add(fileId)
     }
     // Stable key: unrelated edits must not request another file listing.
     return { fileIds: [...images].sort(), pdfFiles: JSON.stringify([...pages].sort()) }
@@ -153,5 +151,28 @@ export function useSheetImagesFrom(port: SheetImagesPort, projectId: string, mod
     },
     [port, projectId, scope],
   )
-  return { url, errors: missing.size ? new Map([...errors, ...missing]) : errors, source, upload }
+  const preview = useCallback((fileId: string, signal: AbortSignal) =>
+    pictureLink(scope.port, scope.projectId, fileId, signal), [scope])
+  return { url, preview, errors: missing.size ? new Map([...errors, ...missing]) : errors, source, upload }
+}
+
+/** A preview lives only for this open picture. A previous project's signed
+ * link must not flash on screen, even when both projects use the same id. */
+export function usePicturePreview(images: SheetImages, fileId: string | undefined) {
+  const { preview } = images
+  const request = useMemo(() => ({ preview, fileId }), [preview, fileId])
+  const [loaded, setLoaded] = useState<{ request: typeof request; url: string | null }>()
+  useEffect(() => {
+    if (!preview || !fileId) return
+    const controller = new AbortController()
+    const record = (url: string | null) => {
+      if (!controller.signal.aborted) setLoaded({ request, url })
+    }
+    void preview(fileId, controller.signal).then(record, () => record(null))
+    return () => controller.abort()
+  }, [preview, fileId, request])
+  if (!fileId) return { url: null, unavailable: false }
+  if (!preview) return { url: images.url(fileId), unavailable: images.errors.has(fileId) }
+  const current = loaded?.request === request ? loaded : undefined
+  return { url: current?.url, unavailable: current?.url === null }
 }
