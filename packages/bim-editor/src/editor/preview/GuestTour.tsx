@@ -44,7 +44,17 @@ export function tourShots(model: ModelState, eye: Point3, target: Point3) {
   ]
 }
 
-export function GuestTour({ viewer, model, onWalk }: { viewer: ModelViewer3D; model: ModelState; onWalk: () => void }) {
+export function GuestTour({
+  viewer,
+  model,
+  onWalk,
+  wireframe,
+}: {
+  wireframe?: boolean | undefined
+  viewer: ModelViewer3D
+  model: ModelState
+  onWalk: () => void
+}) {
   const [playing, play] = useState(() => !window.matchMedia('(prefers-reduced-motion: reduce)').matches)
   const [index, setIndex] = useState(0)
   const [names, setNames] = useState<string[]>([])
@@ -55,6 +65,10 @@ export function GuestTour({ viewer, model, onWalk }: { viewer: ModelViewer3D; mo
     paused.current = !playing
   }, [playing])
   useEffect(() => {
+    if (wireframe) {
+      viewer.setVisualStyle('wireframe')
+      return
+    }
     const camera = viewer.camera3dState()
     if (!camera) return
     const shots = tourShots(model, camera.eye, camera.target)
@@ -97,7 +111,14 @@ export function GuestTour({ viewer, model, onWalk }: { viewer: ModelViewer3D; mo
       motion.release()
       choose.current = null
     }
-  }, [viewer, model])
+  }, [viewer, model, wireframe])
+  // No camera motion owns the pointer here. Use the viewer's normal orbit and zoom.
+  if (wireframe)
+    return (
+      <div className="pointer-events-none absolute bottom-5 left-5 rounded-full bg-(--mutiny-panel)/90 px-4 py-2 text-sm">
+        Wireframe · Drag to orbit · Scroll or pinch to zoom
+      </div>
+    )
   return (
     <div className="absolute inset-0 flex flex-col justify-between p-4 sm:p-7">
       <div
@@ -133,7 +154,9 @@ export function GuestTour({ viewer, model, onWalk }: { viewer: ModelViewer3D; mo
                 onClick={() => choose.current?.(i)}
               >
                 <span
-                  className={'h-1 w-full rounded-full ' + (i === index ? 'bg-(--mutiny-text)' : 'bg-(--mutiny-muted)/45')}
+                  className={
+                    'h-1 w-full rounded-full ' + (i === index ? 'bg-(--mutiny-text)' : 'bg-(--mutiny-muted)/45')
+                  }
                 />
               </Button>
             ))}

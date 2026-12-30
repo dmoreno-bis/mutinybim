@@ -2,13 +2,13 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { parseBranchModelId } from "@permitzip/bim-kernel";
+import { parseBranchModelId, readPictureFile } from "@permitzip/bim-kernel";
 import { bindOAuthState, digestSha512, pkcePair, randomToken } from "./secrets";
 import { openWith, sealWith, type LinkKeys } from "./linked-hosts";
 import { can } from "./organization-permissions";
 import { keyedQueue } from "./keyed-queue";
 import { freezeWalk } from "./showcases";
-import { bookingAsk, brand, blankBrand, defaults, schedule } from "./booking-contract";
+import { bookingAsk, brand, blankBrand, defaults, schedule, slides, type Presentation } from "./booking-contract";
 import { available, MINUTE, DAY } from "./booking-times";
 import type { WebStore } from "./db";
 import type { WebModels } from "./web-storage";
@@ -71,9 +71,11 @@ export class Bookings {
   private opened?: DatabaseSync;
   private readonly queue = keyedQueue();
   private readonly now: () => number;
+  // Each project room can admit guests from just the appointment the host opened.
+  private readonly started = new Map<string, { ticket: string; end: number }>();
   private readonly scenes = new Map<string, Promise<Scene>>();
   constructor(private readonly options: Options) {
-    this.now = options.now ?? Date.now;
+    this.now = options.now ?? (() => Date.now());
   }
   private get db() {
     if (this.opened) return this.opened;
@@ -86,6 +88,10 @@ export class Bookings {
       CREATE TABLE IF NOT EXISTS links(id TEXT PRIMARY KEY, digest TEXT UNIQUE, owner TEXT NOT NULL,
         model TEXT NOT NULL, base TEXT NOT NULL, team TEXT NOT NULL, title TEXT NOT NULL,
         preview INTEGER NOT NULL, duration INTEGER, expires INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS albums(id TEXT PRIMARY KEY, owner TEXT NOT NULL, model TEXT NOT NULL,
+        created INTEGER NOT NULL, content TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS galleries(link TEXT PRIMARY KEY REFERENCES links(id) ON DELETE CASCADE,
+        album TEXT NOT NULL REFERENCES albums(id) ON DELETE CASCADE, version TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS mine ON links(owner,expires);
       CREATE TABLE IF NOT EXISTS reservations(ticket TEXT PRIMARY KEY, link TEXT REFERENCES links(id) ON DELETE CASCADE,
         owner TEXT NOT NULL, start INTEGER NOT NULL, end INTEGER NOT NULL, lead INTEGER NOT NULL, tail INTEGER NOT NULL,
@@ -95,8 +101,13 @@ export class Bookings {
     this.opened = db;
     return db;
   }
-  admits(id: string) {
-    return !!this.db.prepare("SELECT id FROM links WHERE id=? AND digest IS NOT NULL").get(id);
+  admits(id: string, model: string, ticket: string) {
+    const open = this.started.get(model);
+    return (
+      open?.ticket === ticket &&
+      open.end > this.now() &&
+      !!this.db.prepare("SELECT id FROM links WHERE id=? AND digest IS NOT NULL").get(id)
+    );
   }
   close() {
     this.opened?.close();
@@ -106,11 +117,16 @@ export class Bookings {
     this.db.prepare("DELETE FROM links WHERE base=? AND owner=?").run(base, owner);
   }
   private prefs(owner: string, team = "") {
-    const row = this.db.prepare("SELECT data FROM preferences WHERE scope=?").get(team ? "org:" + team : "user:" + owner);
+    const row = this.db
+      .prepare("SELECT data FROM preferences WHERE scope=?")
+      .get(team ? "org:" + team : "user:" + owner);
     return row ? preferences.parse(JSON.parse(z.string().parse(row.data))) : { brand: blankBrand, schedule: null };
   }
   private secret(owner: string) {
-    return z.string().optional().parse(this.db.prepare("SELECT secret FROM calendars WHERE owner=?").get(owner)?.secret);
+    return z
+      .string()
+      .optional()
+      .parse(this.db.prepare("SELECT secret FROM calendars WHERE owner=?").get(owner)?.secret);
   }
   private credentials(owner: string) {
     const { keys, calendar } = this.options;
@@ -119,7 +135,8 @@ export class Bookings {
     const clear = openWith(keys, secret);
     if (!clear) return unavailable();
     const data = z.object({ owner: z.literal(owner), refresh: z.string() }).parse(JSON.parse(clear.plain));
-    if (clear.stale) this.db.prepare("UPDATE calendars SET secret=? WHERE owner=?").run(sealWith(keys, clear.plain), owner);
+    if (clear.stale)
+      this.db.prepare("UPDATE calendars SET secret=? WHERE owner=?").run(sealWith(keys, clear.plain), owner);
     return { calendar, refresh: data.refresh };
   }
   async callback(owner: string, session: string, state: string, code: string) {
@@ -161,6 +178,21 @@ export class Bookings {
       rule: personal.schedule ?? org?.schedule ?? defaults,
     };
   }
+  private album(owner: string, model: string, id: string) {
+    const album = this.db
+      .prepare("SELECT content FROM albums WHERE id=? AND owner=? AND model=?")
+      .get(id, owner, model);
+    if (!album) denied();
+    return slides.parse(JSON.parse(z.string().parse(album.content)));
+  }
+  private present(id: string, owner: string, model: string, plan: Presentation) {
+    if (plan.album) this.album(owner, model, plan.album);
+    this.db
+      .prepare("UPDATE links SET preview=? WHERE id=? AND owner=? AND model=?")
+      .run(plan.model === "tour" ? 1 : plan.model === "wireframe" ? 2 : 0, id, owner, model);
+    if (plan.album) this.db.prepare("INSERT OR REPLACE INTO galleries VALUES(?,?,?)").run(id, plan.album, randomUUID());
+    else this.db.prepare("DELETE FROM galleries WHERE link=?").run(id);
+  }
   private active(id: string, appointment = false): Link {
     const row = this.db.prepare("SELECT * FROM links WHERE id=? AND digest IS NOT NULL").get(id);
     if (!row) denied();
@@ -182,6 +214,13 @@ export class Bookings {
         zone: rule.zone,
         days: rule.days,
         revision: null as number | null,
+        wireframe: link.preview === 2,
+        gallery: appointment
+          ? null
+          : z
+              .string()
+              .nullable()
+              .parse(this.db.prepare("SELECT version FROM galleries WHERE link=?").get(link.id)?.version ?? null),
       },
     };
   }
@@ -204,6 +243,7 @@ export class Bookings {
     }
     const scene = await pending;
     await this.resolve(link);
+    if (!this.active(link.id).preview) denied();
     const bytes = digest ? scene?.shapes.get(digest) : scene?.scene;
     if (!bytes) denied();
     return { bytes, compressed: !digest };
@@ -237,7 +277,20 @@ export class Bookings {
     }
     const { brand } = await this.project(owner, model, request.organization ?? "");
     this.credentials(owner);
-    return { action: request.action, title: request.title, company: brand.name, preview: request.preview };
+    const plan = request.presentation;
+    if (plan && request.preview !== (plan.model !== "none"))
+      throw new BookingError(400, "Check the model sharing choice.");
+    const pictures = plan?.album
+      ? this.album(owner, model, plan.album).map(({ label, caption }) => ({ label, caption }))
+      : [];
+    return {
+      action: request.action,
+      title: request.title,
+      company: brand.name,
+      preview: request.preview,
+      presentation: plan,
+      pictures,
+    };
   }
   async apply(owner: string, model: string, request: MeetingRequest, recheck: () => Promise<void>) {
     await this.proposal(owner, model, request);
@@ -250,6 +303,7 @@ export class Bookings {
         action: "create",
         title: request.title,
         preview: request.preview,
+        presentation: request.presentation,
         model,
         team: request.organization ?? "",
         duration: request.duration ?? null,
@@ -259,7 +313,12 @@ export class Bookings {
       { requestId: request.requestId, recheck },
     );
   }
-  async ask(ask: Ask, actor: string | null, session = "", script?: { requestId: string; recheck: () => Promise<void> }) {
+  async ask(
+    ask: Ask,
+    actor: string | null,
+    session = "",
+    script?: { requestId: string; recheck: () => Promise<void> },
+  ) {
     if (!("key" in ask)) {
       if (!actor) throw new BookingError(401, "Sign in to manage meeting links.");
       const { calendar, keys } = this.options;
@@ -279,12 +338,42 @@ export class Bookings {
           return { ok: true };
         });
       if (ask.action === "revoke") {
-        if (!this.db.prepare("UPDATE links SET digest=NULL WHERE id=? AND owner=?").run(ask.id, actor).changes) denied();
+        if (!this.db.prepare("UPDATE links SET digest=NULL WHERE id=? AND owner=?").run(ask.id, actor).changes)
+          denied();
+        return { ok: true };
+      }
+      if (ask.action === "album") {
+        await this.project(actor, ask.model, "");
+        for (const { image } of ask.slides) {
+          const file = readPictureFile(Buffer.from(image.slice(image.indexOf(",") + 1), "base64"));
+          if ("problem" in file || !image.startsWith("data:" + file.mime + ";base64,"))
+            throw new BookingError(400, "Choose a valid JPEG, PNG or WebP up to 4096 pixels per side.");
+        }
+        this.db
+          .prepare("DELETE FROM albums WHERE created < ? AND id NOT IN (SELECT album FROM galleries)")
+          .run(this.now() - DAY);
+        if (Number(this.db.prepare("SELECT count(*) AS n FROM albums WHERE owner=?").get(actor)?.n) >= 120)
+          throw new BookingError(409, "The gallery limit has been reached.");
+        const album = randomUUID();
+        this.db
+          .prepare("INSERT INTO albums VALUES(?,?,?,?,?)")
+          .run(album, actor, ask.model, this.now(), JSON.stringify(ask.slides));
+        return { album };
+      }
+      if (ask.action === "present") {
+        const link = this.active(ask.id);
+        if (link.owner !== actor) denied();
+        await this.resolve(link);
+        this.present(link.id, actor, link.model, ask.presentation);
         return { ok: true };
       }
       if (ask.action === "create") {
         await this.project(actor, ask.model, ask.team);
         this.credentials(actor);
+        const plan = ask.presentation;
+        if (plan && ask.preview !== (plan.model !== "none"))
+          throw new BookingError(400, "Check the model sharing choice.");
+        if (plan?.album) this.album(actor, ask.model, plan.album);
         if (script) await script.recheck();
         const key = randomToken(),
           id = script?.requestId ?? randomUUID(),
@@ -314,6 +403,7 @@ export class Bookings {
             ask.duration,
             now + 90 * DAY,
           );
+        if (plan) this.present(id, actor, ask.model, plan);
         return { id, url: this.options.origin + "/book#" + key };
       }
       const groups = (await this.options.records.organizations.read(actor)).groups
@@ -323,7 +413,10 @@ export class Bookings {
       if (ask.action === "save") {
         this.db
           .prepare("INSERT OR REPLACE INTO preferences VALUES(?,?)")
-          .run(ask.team ? "org:" + ask.team : "user:" + actor, JSON.stringify({ brand: ask.brand, schedule: ask.schedule }));
+          .run(
+            ask.team ? "org:" + ask.team : "user:" + actor,
+            JSON.stringify({ brand: ask.brand, schedule: ask.schedule }),
+          );
         return { ok: true };
       }
       const links = this.db
@@ -333,6 +426,7 @@ export class Bookings {
         .all(actor, this.now());
       return {
         ...this.prefs(actor, ask.team),
+        ...(ask.model ? { project: (await this.project(actor, ask.model, "")).project } : {}),
         groups,
         links,
         connected: !!this.secret(actor),
@@ -340,7 +434,7 @@ export class Bookings {
       };
     }
     const digest = digestSha512(ask.key);
-    if (ask.action === "lobby" || ask.action === "join") {
+    if (ask.action === "lobby" || ask.action === "start" || ask.action === "join") {
       const row = this.db
         .prepare("SELECT link,start,end FROM reservations WHERE ticket=? AND confirmed=1 AND end>?")
         .get(digest, this.now());
@@ -365,11 +459,28 @@ export class Bookings {
       }
       if (this.now() < start - 5 * MINUTE)
         throw new BookingError(409, "The room opens five minutes before your appointment.");
+      if (ask.action === "start") {
+        if (actor !== link.owner) denied();
+        for (const [model, meeting] of this.started) if (meeting.end <= this.now()) this.started.delete(model);
+        const previous = this.started.get(link.model);
+        if (previous && previous.ticket !== digest)
+          throw new BookingError(409, "The previous appointment is still in progress. Try again at the start time.");
+        this.started.set(link.model, { ticket: digest, end });
+        return { ok: true };
+      }
+      if (!this.admits(link.id, link.model, digest))
+        throw new BookingError(409, "Your host has not started this appointment yet. Try joining in a moment.");
       return this.options.join(link, ask.name, digest, end);
     }
     const row = this.db.prepare("SELECT id FROM links WHERE digest=?").get(digest);
     if (!row) denied();
     const link = this.active(String(row.id));
+    if (ask.action === "pictures") {
+      await this.resolve(link);
+      const row = this.db.prepare("SELECT album FROM galleries WHERE link=?").get(link.id);
+      if (!row) denied();
+      return { slides: this.album(link.owner, link.model, String(row.album)) };
+    }
     if (ask.action === "info" || ask.action === "scene") {
       const { info } = await this.resolve(link);
       if (ask.action === "scene") return this.scene(link, ask.digest);

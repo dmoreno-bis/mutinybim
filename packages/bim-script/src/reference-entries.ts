@@ -9613,11 +9613,11 @@ export default defineScript({
   },
   {
     name: "rendering.meetingLink",
-    summary: "Generate or revoke a Mutiny Meet project booking link on hosted Main. Connect Google Calendar in Meet settings first. Supply a fresh requestId UUID, title, optional organization UUID and duration in minutes. With preview true, anyone with the URL sees the current guest projection and future changes. The owner approves each action. Save the returned address immediately. Revoke by id. See meeting-link.",
+    summary: "Generate or revoke a Mutiny Meet project booking link on hosted Main. Connect Google Calendar in Meet settings first. Supply a fresh requestId UUID, title, optional organization UUID and duration in minutes. Optionally pass presentation {model: none, wireframe or tour, album: staged project album UUID}. Use preview false for pictures alone (none). Set preview true for either 3D mode. Both share the entire current guest projection and future changes. The gallery can precede either mode. The owner approves each action. Save the returned address immediately. Revoke by id. See meeting-link.",
     signature: 'meetingLink(ctx: ScriptContext, request: Extract<ShowcaseRequest, { action: "meetingLink" | "revokeMeetingLink" }>): void',
     example: layout(`    rendering.meetingLink(ctx, {action:"meetingLink", requestId:"7ef38c44-d75e-48a1-b845-e41e931ef970", title:"Project review", preview:true});`, "{}"),
     topics: ["meeting link", "scheduling", "booking", "Mutiny Meet", "Google Calendar", "RFP", "meeting preview", "appointment", "availability", "revoke meeting link"],
-    searchPhrases: ["generate meeting link", "schedule project meeting", "book a meeting", "booking link", "meeting links", "calendar invitation", "live 3D preview", "revoke meeting link"],
+    searchPhrases: ["generate meeting link", "schedule project meeting", "book a meeting", "booking link", "meeting links", "calendar invitation", "live 3D preview", "revoke meeting link", "wireframe meeting link", "RFP image carousel"],
   },
   {
     name: "rendering.showcaseRelease",

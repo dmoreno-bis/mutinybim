@@ -6,7 +6,7 @@ export type Request = z.input<typeof bookingAsk>
 export function postBooking(body: Request, signal?: AbortSignal) {
   return fetch('/api/booking', {
     method: 'POST',
-    credentials: ['scene', 'reserve', 'info', 'slots', 'join'].includes(body.action) ? 'omit' : 'same-origin',
+    credentials: ['pictures', 'scene', 'reserve', 'info', 'slots', 'join'].includes(body.action) ? 'omit' : 'same-origin',
     headers: { 'content-type': 'application/json' },
     cache: 'no-store',
     body: JSON.stringify(body),

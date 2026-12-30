@@ -1,7 +1,16 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { z } from 'zod'
 import { Button, Card, Field, Input, Label, NativeSelect, Switch } from '@permitzip/bim-ui'
-import { defaults, schedule, settingsAnswer, type Schedule } from '../src/booking-contract'
+import {
+  defaults,
+  schedule,
+  settingsAnswer,
+  planPresentation,
+  slide,
+  type Slide,
+  type Presentation,
+  type Schedule,
+} from '../src/booking-contract'
 import { ask, message, ok, team } from './booking-api'
 
 type Settings = z.infer<typeof settingsAnswer>
@@ -122,14 +131,70 @@ function Hours({ rule, set }: { rule: Schedule; set: (s: Schedule) => void }) {
   )
 }
 
+// Resize locally and strip source metadata. The authority validates the encoded bytes again.
+async function prepareSlide(file: File): Promise<Slide> {
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 12 * 1024 * 1024)
+    throw new Error('Choose a JPEG, PNG or WebP under 12 MB.')
+  const picture = await createImageBitmap(file)
+  try {
+    const canvas = document.createElement('canvas')
+    const ratio = Math.min(1, 1600 / Math.max(picture.width, picture.height))
+    canvas.width = Math.max(1, Math.round(picture.width * ratio))
+    canvas.height = Math.max(1, Math.round(picture.height * ratio))
+    const context = canvas.getContext('2d')
+    if (!context) throw new Error('Unable to resize the picture.')
+    context.drawImage(picture, 0, 0, canvas.width, canvas.height)
+    for (const quality of [0.87, 0.72, 0.54, 0.38]) {
+      const image = canvas.toDataURL('image/jpeg', quality)
+      if (image.length <= 600000) return { image, label: 'AI concept', caption: '' }
+    }
+    throw new Error('Try a smaller picture.')
+  } finally {
+    picture.close()
+  }
+}
+
 function LinkForm({ data }: { data: Settings }) {
+  const replace = new URLSearchParams(location.search).get('replace')
   const model = new URLSearchParams(location.search).get('model') ?? ''
-  const [org, setOrg] = useState(data.groups.length === 1 ? data.groups[0]?.id ?? '' : '')
-  const [preview, setPreview] = useState(false)
+  const [org, setOrg] = useState(data.groups.length === 1 ? (data.groups[0]?.id ?? '') : '')
+  const [mode, pickMode] = useState<Presentation['model']>('none')
+  const [pictures, setPictures] = useState<Slide[]>([])
+  const [processing, resize] = useState(false)
+  function edit(index: number, patch: Partial<Slide>) {
+    setPictures((items) => items.map((item, i) => (index === i ? { ...item, ...patch } : item)))
+  }
+  async function save(form: FormData) {
+    const album = pictures.length
+      ? (await ask({ action: 'album', model, slides: pictures }, z.object({ album: z.uuid() }))).album
+      : undefined
+    const presentation = planPresentation(mode, mode, album)
+    if (replace) {
+      await ask({ action: 'present', id: replace, presentation }, ok)
+      tell('Preview replaced. Anyone with the original link will see this version.')
+      return
+    }
+    const result = await ask(
+      {
+        action: 'create',
+        title: String(form.get('title')),
+        team: org,
+        model,
+        preview: mode !== 'none',
+        presentation,
+        duration: Number(form.get('duration')) || null,
+      },
+      z.looseObject({ url: z.url() }),
+    )
+    setUrl(result.url)
+    tell('')
+  }
   const [url, setUrl] = useState('')
   const [notice, tell] = useState('')
   const [pending, wait] = useState(false)
-  if (!data.connected || !data.configured)
+  if (replace && !data.links.some((item) => item.id === replace && item.model === model))
+    return <p>This meeting link is unavailable.</p>
+  if (!replace && (!data.connected || !data.configured))
     return (
       <Card className={card}>
         Connect your Google Calendar before generating a link.
@@ -182,64 +247,139 @@ function LinkForm({ data }: { data: Settings }) {
         e.preventDefault()
         const form = new FormData(e.currentTarget)
         wait(true)
-        void ask(
-          {
-            action: 'create',
-            title: String(form.get('title')),
-            team: org,
-            model,
-            preview,
-            duration: Number(form.get('duration')) || null,
-          },
-          z.looseObject({ url: z.url() }),
-        )
-          .then((result) => {
-            setUrl(result.url)
-            tell('')
-          })
+        tell('')
+        void save(form)
           .catch((err) => tell(message(err)))
           .finally(() => wait(false))
       }}
     >
       <Card className={card}>
-        <h2 className="text-lg font-semibold">Generate meeting link</h2>
-        <p className="break-all text-sm">Project · {model}</p>
-        {control('Meeting title', <Input required name="title" maxLength={90} defaultValue="Project review" />)}
-        {control(
-          'Brand and defaults',
-          <NativeSelect value={org} onChange={(e) => setOrg(e.target.value)}>
-            <option value="">Personal</option>
-            {data.groups.map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.name}
-              </option>
-            ))}
-          </NativeSelect>,
+        <h2 className="text-lg font-semibold">{replace ? 'Replace meeting preview' : 'Generate meeting link'}</h2>
+        <p className="break-all text-sm">Project · {data.project ?? model}</p>
+        {!replace && (
+          <>
+            {control('Meeting title', <Input required name="title" maxLength={90} defaultValue="Project review" />)}
+            {control(
+              'Brand and defaults',
+              <NativeSelect value={org} onChange={(e) => setOrg(e.target.value)}>
+                <option value="">Personal</option>
+                {data.groups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </NativeSelect>,
+            )}
+            {control(
+              'Meeting length',
+              <NativeSelect name="duration">
+                <option value="">Use meeting settings</option>
+                {[15, 30, 45, 60, 90, 120].map((m) => (
+                  <option key={m} value={m}>
+                    {m} minutes
+                  </option>
+                ))}
+              </NativeSelect>,
+            )}
+          </>
         )}
-        {control(
-          'Meeting length',
-          <NativeSelect name="duration">
-            <option value="">Use meeting settings</option>
-            {[15, 30, 45, 60, 90, 120].map((m) => (
-              <option key={m} value={m}>
-                {m} minutes
-              </option>
-            ))}
-          </NativeSelect>,
-        )}
-        <Label className={row}>
-          <Switch checked={preview} onCheckedChange={setPreview} />
-          Show a live 3D preview
-        </Label>
-        <p className="text-sm">
-          Anyone with this link can see the project name and open times for 90 days. With preview on, they also get the
-          current guest view, including future changes, visible parts and shared game views. They can keep what they receive.
-          Private notes and sheets stay out.
-        </p>
+        <div className={stack}>
+          <h3 className="font-semibold">Project preview</h3>
+          <p className="text-sm">
+            Add up to three images you have permission to share. Guests can browse them without loading a model.
+          </p>
+          {pictures.map((picture, i) => (
+            <div key={i} className={row}>
+              <img
+                className="h-20 w-24 rounded-(--mutiny-radius) object-cover"
+                src={picture.image}
+                alt={'Preview ' + (i + 1)}
+              />
+              <div className="flex min-w-40 flex-1 flex-col gap-2">
+                <NativeSelect
+                  aria-label={'Image type ' + (i + 1)}
+                  value={picture.label}
+                  onChange={(e) => edit(i, { label: slide.shape.label.parse(e.target.value) })}
+                >
+                  {slide.shape.label.options.map((label) => (
+                    <option key={label}>{label}</option>
+                  ))}
+                </NativeSelect>
+                <Input
+                  aria-label={'Caption ' + (i + 1)}
+                  placeholder="Optional caption"
+                  maxLength={100}
+                  value={picture.caption}
+                  onChange={(e) => edit(i, { caption: e.target.value })}
+                />
+              </div>
+              <Button
+                variant="outline"
+                type="button"
+                onClick={() => setPictures((old) => old.filter((_, j) => j !== i))}
+              >
+                Remove
+              </Button>
+            </div>
+          ))}
+          {pictures.length < 3 &&
+            control(
+              'Project images',
+              <Input
+                type="file"
+                multiple
+                accept="image/png,image/jpeg,image/webp"
+                disabled={processing || pending}
+                onChange={(e) => {
+                  const files = Array.from(e.target.files ?? [])
+                  e.target.value = ''
+                  if (files.length + pictures.length > 3) {
+                    tell('Choose up to three images.')
+                    return
+                  }
+                  resize(true)
+                  tell('')
+                  void Promise.all(files.map(prepareSlide))
+                    .then((items) => setPictures((old) => [...old, ...items]))
+                    .catch((err) => tell(message(err)))
+                    .finally(() => resize(false))
+                }}
+              />,
+            )}
+          {control(
+            '3D model',
+            <NativeSelect
+              value={mode}
+              onChange={(e) =>
+                pickMode(e.target.value === 'tour' ? 'tour' : e.target.value === 'wireframe' ? 'wireframe' : 'none')
+              }
+            >
+              <option value="none">{pictures.length ? 'Images only' : 'No 3D preview'}</option>
+              <option value="wireframe">Interactive wireframe</option>
+              <option value="tour">Live tour and walkthrough</option>
+            </NativeSelect>,
+          )}
+          <p className="text-sm">
+            {mode === 'none'
+              ? 'No model data is shared on the booking page.'
+              : 'Both 3D options share all guest-visible model data, including future changes. Use a shell-only project or branch to limit detail. Wireframe changes the display only.'}
+          </p>
+          <p className="text-sm">
+            Anyone with the link can see the project name, availability and selected media for 90 days and can save a
+            copy.
+          </p>
+          {replace && (
+            <p className="text-sm">
+              This replaces all current images and 3D settings for the existing link. Bookings stay in place.
+            </p>
+          )}
+        </div>
         <p className="text-sm">
           Confirmed guests receive a separate invitation to walk and talk with you in this project at meeting time.
         </p>
-        <Button disabled={pending}>Generate meeting link</Button>
+        <Button disabled={pending || processing}>
+          {processing ? 'Preparing images…' : replace ? 'Replace preview' : 'Generate meeting link'}
+        </Button>
         <p role="alert">{notice}</p>
       </Card>
     </form>
@@ -248,7 +388,9 @@ function LinkForm({ data }: { data: Settings }) {
 
 function Edit({ data }: { data: Settings }) {
   const [brand, setBrand] = useState(data.brand)
-  const [rule, setRule] = useState(data.schedule ?? { ...defaults, zone: Intl.DateTimeFormat().resolvedOptions().timeZone })
+  const [rule, setRule] = useState(
+    data.schedule ?? { ...defaults, zone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+  )
   const [personal, override] = useState(!!data.schedule || !!team)
   const [status, tell] = useState('')
   const [links, setLinks] = useState(data.links)
@@ -368,8 +510,8 @@ function Edit({ data }: { data: Settings }) {
             <Hours rule={rule} set={setRule} />
           ) : (
             <p>
-              Each link uses its organization’s schedule. Without one, meetings are 30 minutes, Monday to Friday, 9–5 Eastern
-              time.
+              Each link uses its organization’s schedule. Without one, meetings are 30 minutes, Monday to Friday, 9–5
+              Eastern time.
             </p>
           )}
         </Card>
@@ -392,6 +534,9 @@ function Edit({ data }: { data: Settings }) {
                   {l.model} · Expires {new Date(l.expires).toLocaleDateString()}
                 </p>
               </div>
+              <Button asChild variant="outline">
+                <a href={'/meet/link?model=' + encodeURIComponent(l.model) + '&replace=' + l.id}>Replace preview</a>
+              </Button>
               <Button
                 variant="outline"
                 onClick={() => {
@@ -414,7 +559,8 @@ export function MeetingSettings() {
   const [data, setData] = useState<Settings>()
   const [problem, tell] = useState('')
   useEffect(() => {
-    void ask({ action: 'settings', team }, settingsAnswer)
+    const model = new URLSearchParams(location.search).get('model')
+    void ask({ action: 'settings', team, ...(model ? { model } : {}) }, settingsAnswer)
       .then(setData)
       .catch((e) => tell(message(e)))
   }, [])

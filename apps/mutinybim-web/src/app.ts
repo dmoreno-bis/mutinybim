@@ -583,7 +583,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       const host = present();
       if (!host) throw new BookingError(409,"Your host hasn’t entered Mutiny Meet yet. Try joining in a moment.");
       const result = await guestLinks.scheduled({model,base,owner,hub:host.hub,body:{}},name,
-        {ticket,until,allowed:() => !!present() && bookings.admits(link.id)});
+        {ticket,until,allowed:() => !!present() && bookings.admits(link.id,model,ticket)});
       if ("error" in result) throw new BookingError(result.status,result.error);
       return result;
     },
@@ -1427,7 +1427,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     }
     if (method === "POST" && pathname === "/api/booking") {
       let body: unknown;
-      try { body = JSON.parse(await readBody(req, 220000)); } catch { return json(res,400,{ error:"Invalid booking request." }); }
+      try { body = JSON.parse(await readBody(req, user ? 1850000 : 220000)); } catch { return json(res,400,{ error:"Invalid booking request." }); }
       const parsed = bookingAsk.safeParse(body);
       if (!parsed.success) return json(res,400,{error:"Check the booking details and try again."});
       const ask = parsed.data;

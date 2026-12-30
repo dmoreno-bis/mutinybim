@@ -671,7 +671,7 @@ export default defineScript({
 
 ## rendering.meetingLink
 
-Generate or revoke a Mutiny Meet project booking link on hosted Main. Connect Google Calendar in Meet settings first. Supply a fresh requestId UUID, title, optional organization UUID and duration in minutes. With preview true, anyone with the URL sees the current guest projection and future changes. The owner approves each action. Save the returned address immediately. Revoke by id. See meeting-link.
+Generate or revoke a Mutiny Meet project booking link on hosted Main. Connect Google Calendar in Meet settings first. Supply a fresh requestId UUID, title, optional organization UUID and duration in minutes. Optionally pass presentation {model: none, wireframe or tour, album: staged project album UUID}. Use preview false for pictures alone (none). Set preview true for either 3D mode. Both share the entire current guest projection and future changes. The gallery can precede either mode. The owner approves each action. Save the returned address immediately. Revoke by id. See meeting-link.
 
 ```ts
 meetingLink(ctx: ScriptContext, request: Extract<ShowcaseRequest, { action: "meetingLink" | "revokeMeetingLink" }>): void
@@ -679,7 +679,7 @@ meetingLink(ctx: ScriptContext, request: Extract<ShowcaseRequest, { action: "mee
 
 Topics: meeting link, scheduling, booking, Mutiny Meet, Google Calendar, RFP, meeting preview, appointment, availability, revoke meeting link
 
-Search phrases: generate meeting link, schedule project meeting, book a meeting, booking link, meeting links, calendar invitation, live 3D preview, revoke meeting link
+Search phrases: generate meeting link, schedule project meeting, book a meeting, booking link, meeting links, calendar invitation, live 3D preview, revoke meeting link, wireframe meeting link, RFP image carousel
 
 <details><summary>Example script</summary>
 

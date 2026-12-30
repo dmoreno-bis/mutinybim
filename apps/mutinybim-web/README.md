@@ -1915,8 +1915,10 @@ A missing connection or an error reading busy times closes availability.
 
 As the model owner, choose **Generate meeting link** in Meet or in the
 project's invitation panel. The latter uses the current branch. Select
-an organization, title and duration. Enable **Show a live 3D preview**
-only if everyone with the address may see future guest-visible changes.
+an organization, title and duration. Add up to three project images, select a
+3D option, or leave both off for scheduling alone. Only share 3D with
+people who may see all future guest-visible changes. An empty project
+is enough to schedule and share concept images.
 Copy the address when shown. The owner can revoke the link under Meet.
 The address lasts 90 days. Revocation closes its appointment lobbies too.
 Booking and appointment secrets travel after the hash and in POST bodies.
@@ -1931,7 +1933,9 @@ size limits as a showcase apply. Recipients can retain what they receive.
 Neither the booking link nor its tour admits anyone to a call.
 
 The host opens the Google event's Mutiny Meet address while signed in and
-starts the meeting. The guest uses that same address, enters a display
+selects **Start Mutiny Meet** within five minutes of the start or during
+the appointment. This authorizes only that appointment in the project room.
+The guest uses that same address, enters a display
 name and joins only while the host is present, from five minutes before
 the appointment until its end. Treat this as a bearer invitation. Guest
 names are self-entered. Use a dedicated project or branch for meetings
@@ -1946,3 +1950,62 @@ provide an atomic free/busy-and-insert operation against other writers.
 Changing or deleting a Google event outside Mutiny does not move or cancel
 the local reservation. For a withdrawn invitation, revoke its booking
 link as well. Existing appointments on that link will need new invitations.
+
+### Choosing the preview for an RFP
+
+Use **Meet → Meeting settings and links → My meeting links → Replace
+preview** to change the images and 3D option together. This preserves
+the original URL, expiry and bookings. The next check refreshes open
+pages. Removing a preview cannot recall copies people have already saved.
+
+| What the firm has ready | What guests see |
+| --- | --- |
+| No material approved for sharing | Booking only |
+| One to three pictures | Swipe or use the arrows. Label each AI concept, rendering or photograph and optionally add a caption. No public scene or revision is requested. |
+| A shell with doors and windows | Optional images followed by an interactive wireframe. Visitors can orbit and zoom. |
+| A detailed model | Optional images followed by a live tour and **Walk through**. Without images, the tour opens immediately. |
+
+**Wireframe is a display setting.** Both 3D options deliver the guest
+projection. Use a dedicated shell model or branch if that is all a visitor
+should receive. Images with 3D keep that scene unloaded until requested.
+Choosing images alone never grants access to the model on the booking page.
+A confirmed appointment still leads to the shared project room.
+
+### Connecting an intake agent
+
+Keep lead scores, contact history, spend limits and source imagery in the
+firm's intake system. A host-side integration can use the pure
+`planPresentation(ceiling, ready, album?)` helper in
+`src/booking-contract.ts`. Both levels are `none`, `wireframe` or `tour`.
+The lower level wins. An optional album precedes the model. For example,
+a high-priority proposal with only images ready uses
+`planPresentation("tour", "none", album)`. When a shell is ready, use
+`planPresentation("tour", "wireframe", album)` after review. A host can
+choose a different presentation manually. A model edit alone never turns
+image sharing into 3D sharing.
+
+The hosted UI calls same-origin `POST /api/booking` as the signed-in owner.
+The integration boundary is the following sequence.
+
+1. Stage images using `{action:"album", model, slides}`. A slide has
+   `image` (a JPEG, PNG or WebP data URL up to 600,000 characters),
+   `caption` (up to 100 characters) and `label` (`AI concept`, `Rendering`
+   or `Photograph`). The browser resizes uploads locally. An integration
+   should also remove location metadata. Use approved sources and retain
+   any required attribution. The server never fetches remote images.
+2. Pass the returned album UUID to the helper. Send the resulting
+   `presentation` with the ordinary `create` request. The explicit
+   `preview` permission must agree with `presentation.model !== "none"`.
+   On hosted Main, the owner's assistant can also propose a
+   `rendering.meetingLink` request with that presentation and a fresh
+   request UUID. Approval is required before the assistant receives a URL.
+3. To replace media in place, send `{action:"present", id, presentation}`
+   as the owner, using the booking link ID. Omitting the album removes
+   the old gallery. To remove all media use `{model:"none"}`.
+   Staged albums are private to the project and owner. Unreferenced
+   albums become eligible for cleanup after one day.
+
+This release supplies the presentation controls and handoff. Sourcing
+pictures from an address, generating concepts, qualifying leads and
+building the model are upstream jobs. Never send session cookies to an
+external agent or put lead details in the public title or caption.

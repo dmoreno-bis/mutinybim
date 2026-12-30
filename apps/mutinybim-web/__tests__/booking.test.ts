@@ -3,15 +3,77 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { asElementId } from "@permitzip/bim-kernel";
+import { clientProtocol } from "@permitzip/bim-sync";
+import WebSocket from "ws";
+import { GUEST_LINE } from "../src/walk-contract";
 import { createApp } from "../src/app";
 import { available, DAY, MINUTE } from "../src/booking-times";
-import { defaults, blankBrand } from "../src/booking-contract";
+import { defaults, blankBrand, planPresentation } from "../src/booking-contract";
 import { googleCalendar } from "../src/booking-google";
 import { readLinkKeys } from "../src/linked-hosts";
 import { z } from "zod";
 
+// Use the same hosted sockets as the editor and Walk. A lobby response alone
+// doesn't prove that a booked guest can participate in the project meeting.
+function participant(base: string, origin: string, modelId: string, actor: string, cookie: string, session?: string) {
+  const socket = new WebSocket(base.replace("http", "ws") + "/sync", session ? [GUEST_LINE, session] : [], {
+    headers: { origin, cookie },
+  });
+  let arrived = false,
+    present = false,
+    guestSeen = false,
+    failed = false;
+  socket.on("error", () => {
+    failed = true;
+  });
+  socket.on("open", () =>
+    socket.send(
+      JSON.stringify({
+        type: "hello",
+        actor: { id: actor, name: "Test", kind: "human" },
+        modelId,
+        lastRevision: 0,
+        protocol: clientProtocol(),
+      }),
+    ),
+  );
+  socket.on("message", (raw) => {
+    const text = raw.toString();
+    const type = z.looseObject({ type: z.string() }).parse(JSON.parse(text)).type;
+    if (["welcome", "welcome_part", "play_copy"].includes(type)) arrived = true;
+    if (type === "meeting") {
+      present = true;
+      if (text.includes('"name":"Sam"') && text.includes('"guest":true')) guestSeen = true;
+    }
+  });
+  async function until(done: () => boolean) {
+    for (let i = 0; i < 500 && !failed; i++) {
+      if (done()) return;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw Error("Timed out joining scheduled Meet");
+  }
+  return {
+    close: () => socket.terminate(),
+    async join() {
+      await until(() => arrived);
+      socket.send(JSON.stringify({ type: "meeting", act: { kind: "join", start: !session } }));
+      await until(() => present);
+    },
+    seeGuest: () => until(() => guestSeen),
+  };
+}
+
 const utc = Date.parse("2027-01-11T00:00:00Z");
 const at = (hour: number) => utc + hour * 60 * MINUTE;
+
+test("an external policy can cap the presentation or fall back to available material", () => {
+  expect(planPresentation("none", "tour", "album")).toEqual({ model: "none", album: "album" });
+  expect(planPresentation("tour", "none")).toEqual({ model: "none" });
+  expect(planPresentation("wireframe", "tour")).toEqual({ model: "wireframe" });
+  expect(planPresentation("tour", "wireframe", "album")).toEqual({ model: "wireframe", album: "album" });
+  expect(planPresentation("tour", "tour")).toEqual({ model: "tour" });
+});
 
 test("boundaries, buffers, holidays, daily limit, working hours and lead time", () => {
   const rule = { ...defaults, zone: "UTC", before: 15, after: 15, limit: 1, hours: [{ day: 1, from: 540, to: 720 }] };
@@ -70,7 +132,8 @@ test("hosted booking checks OAuth, organization, live revisions, double submits,
         return Response.json({
           access_token: "test",
           refresh_token: "private",
-          scope: "https://www.googleapis.com/auth/calendar.freebusy https://www.googleapis.com/auth/calendar.events.owned",
+          scope:
+            "https://www.googleapis.com/auth/calendar.freebusy https://www.googleapis.com/auth/calendar.events.owned",
         });
       if (url.endsWith("/freeBusy"))
         return Response.json({
@@ -134,7 +197,10 @@ test("hosted booking checks OAuth, organization, live revisions, double submits,
     const state = new URL(redirect).searchParams.get("state");
     const callback = async (cookie: string) =>
       (
-        await fetch(base + "/meet/google/callback?code=fixture&state=" + state, { headers: { cookie }, redirect: "manual" })
+        await fetch(base + "/meet/google/callback?code=fixture&state=" + state, {
+          headers: { cookie },
+          redirect: "manual",
+        })
       ).headers.get("location");
     expect(await callback(guest)).toContain("failed");
     expect(await callback(owner)).toContain("connected");
@@ -150,10 +216,48 @@ test("hosted booking checks OAuth, organization, live revisions, double submits,
     };
     expect((await send(settings, guest)).status).toBe(404);
     expect((await send(settings, owner)).status).toBe(200);
-    const { id, url } = z.object({ id: z.uuid(), url: z.url() }).parse(await (await send({ ...make, team }, owner)).json());
+    const { id, url } = z
+      .object({ id: z.uuid(), url: z.url() })
+      .parse(await (await send({ ...make, team }, owner)).json());
     const key = new URL(url).hash.slice(1);
     const info = () => send({ action: "info", key }).then((r) => r.json());
     expect(await info()).toMatchObject({ brand: { name: "Studio" }, minutes: 15, revision: 0 });
+    const picture = {
+      image:
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/w8AAgMBApWZ+wAAAABJRU5ErkJggg==",
+      label: "AI concept",
+      caption: "Street view",
+    };
+    const stage = { action: "album", model, slides: [picture, { ...picture, label: "Rendering" }] };
+    expect((await send(stage, guest)).status).toBe(404);
+    expect(
+      (await send({ ...stage, slides: [{ ...picture, image: "data:image/png;base64,AAAA" }] }, owner)).status,
+    ).toBe(400);
+    expect((await send({ ...stage, slides: [...stage.slides, ...stage.slides] }, owner)).status).toBe(400);
+    const { album } = z.object({ album: z.uuid() }).parse(await (await send(stage, owner)).json());
+    const presentation = planPresentation("none", "tour", album);
+    expect((await send({ ...make, presentation }, owner)).status).toBe(400);
+    const mediaLink = z
+      .object({ id: z.uuid(), url: z.url() })
+      .parse(await (await send({ ...make, presentation, preview: false }, owner)).json());
+    const mediaKey = new URL(mediaLink.url).hash.slice(1);
+    const mediaInfo = () => send({ action: "info", key: mediaKey }).then((r) => r.json());
+    const mediaScene = () => send({ action: "scene", key: mediaKey });
+    const pictures = () => send({ action: "pictures", key: mediaKey });
+    expect(await mediaInfo()).toMatchObject({ gallery: expect.any(String), revision: null, wireframe: false });
+    expect(await (await pictures()).json()).toEqual({ slides: stage.slides });
+    expect((await mediaScene()).status).toBe(404);
+    expect((await send({ action: "pictures", key })).status).toBe(404);
+    const update = { action: "present", id: mediaLink.id, presentation: { model: "wireframe", album } };
+    expect((await send(update, guest)).status).toBe(404);
+    expect((await send(update, owner)).status).toBe(200);
+    expect(await mediaInfo()).toMatchObject({ revision: 0, wireframe: true });
+    expect((await mediaScene()).status).toBe(200);
+    expect((await send({ ...update, presentation: { model: "none" } }, owner)).status).toBe(200);
+    expect((await pictures()).status).toBe(404);
+    expect((await mediaScene()).status).toBe(404);
+    expect((await send({ action: "revoke", id: mediaLink.id }, owner)).status).toBe(200);
+    expect((await send({ action: "info", key: mediaKey })).status).toBe(404);
     const scene = () => send({ action: "scene", key });
     expect((await scene()).status).toBe(200);
     const { main } = await app.models.host(model);
@@ -174,7 +278,8 @@ test("hosted booking checks OAuth, organization, live revisions, double submits,
     expect(await info()).toMatchObject({ revision: 1 });
     expect(await (await scene()).text()).toContain("wall-1");
     const slots = async () =>
-      z.object({ times: z.array(z.number()) }).parse(await (await send({ action: "slots", week: 0, key })).json()).times;
+      z.object({ times: z.array(z.number()) }).parse(await (await send({ action: "slots", week: 0, key })).json())
+        .times;
     const times = await slots();
     expect(times.length).toBeGreaterThan(1);
     blocked = times[0]!;
@@ -192,6 +297,33 @@ test("hosted booking checks OAuth, organization, live revisions, double submits,
       minutes: 15,
     });
     expect((await send({ action: "join", key: ticket, name: "Sam" })).status).toBe(409);
+    expect((await send({ action: "start", key: ticket }, owner)).status).toBe(409);
+    const now = jest.spyOn(Date, "now").mockReturnValue(time);
+    try {
+      const join = () => send({ action: "join", key: ticket, name: "Sam" });
+      expect(await (await join()).json()).toMatchObject({ error: expect.stringContaining("this appointment") });
+      expect((await send({ action: "start", key: ticket }, guest)).status).toBe(404);
+      expect((await send({ action: "start", key: ticket }, owner)).status).toBe(200);
+      expect(await (await join()).json()).toMatchObject({ error: expect.stringContaining("entered Mutiny Meet") });
+      const host = participant(base, config.origin, model, user!.id, owner);
+      try {
+        await host.join();
+        const admitted = await join();
+        expect(admitted.status).toBe(200);
+        const { session } = z.object({ session: z.string() }).parse(await admitted.json());
+        const visitor = participant(base, config.origin, model, "anonymous", "", session);
+        try {
+          await visitor.join();
+          await host.seeGuest();
+        } finally {
+          visitor.close();
+        }
+      } finally {
+        host.close();
+      }
+    } finally {
+      now.mockRestore();
+    }
     expect((await send({ action: "revoke", id }, guest)).status).toBe(404);
     expect((await send({ action: "revoke", id }, owner)).status).toBe(200);
     expect((await scene()).status).toBe(404);
@@ -202,4 +334,4 @@ test("hosted booking checks OAuth, organization, live revisions, double submits,
     await app.close();
     await rm(dataDir, { recursive: true, force: true });
   }
-}, 90000);
+}, 180000);

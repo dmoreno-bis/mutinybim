@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
+import { useRef, useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { z } from 'zod'
 import { ArrowRight, Check, ChevronLeft, ChevronRight, Clock, Globe, Video, X } from 'lucide-react'
 import { Button, Card, Input, Label, MutinyWordmark, NativeSelect } from '@permitzip/bim-ui'
 import { readAnswer } from '@permitzip/bim-editor/contracts/read-answer'
 import GuestWalk, { frozenWalk } from '@permitzip/bim-editor/editor/walk/GuestWalk'
 import { GUEST_CLOSED, joined } from '../src/walk-contract'
-import { lobbyInfo, publicInfo, slotAnswer } from '../src/booking-contract'
+import { lobbyInfo, publicInfo, slotAnswer, slides, type Slide } from '../src/booking-contract'
 import { ask, key, message, ok, postBooking } from './booking-api'
 
 type Info = z.infer<typeof publicInfo>
@@ -51,10 +51,112 @@ function Brand({ info }: { info: Info }) {
   )
 }
 
-function Preview({ revision }: { revision: number }) {
+const panel =
+  'relative flex h-[36svh] min-h-60 w-full shrink-0 flex-col overflow-hidden md:h-full md:min-h-0 md:w-auto md:flex-1'
+function Gallery({ info }: { info: Info }) {
+  const [photos, setPhotos] = useState<Slide[]>([])
+  const [error, tell] = useState('')
+  const [index, show] = useState(0)
+  const touch = useRef<number | null>(null)
+  useEffect(() => {
+    let gone = false
+    void ask({ action: 'pictures', key }, z.object({ slides }))
+      .then((r) => {
+        if (!gone) setPhotos(r.slides)
+      })
+      .catch((e) => {
+        if (!gone) tell(message(e))
+      })
+    return () => {
+      gone = true
+    }
+  }, [])
+  const count = photos.length + Number(info.revision !== null)
+  const current = photos[index] ?? photos[0]
+  const step = (n: number) => show((index + n + count) % count)
+  if (info.revision !== null && ((index === photos.length && photos.length > 0) || error)) {
+    return (
+      <Preview
+        revision={info.revision}
+        wireframe={!!info.wireframe}
+        back={photos.length ? () => show(photos.length - 1) : undefined}
+      />
+    )
+  }
+  return (
+    <section
+      aria-label="Project images"
+      className={panel + ' touch-pan-y bg-(--mutiny-panel)'}
+      onTouchStart={(e) => {
+        touch.current = e.touches[0]?.clientX ?? null
+      }}
+      onTouchEnd={(e) => {
+        const end = e.changedTouches[0]?.clientX
+        if (current && touch.current !== null && end !== undefined && Math.abs(touch.current - end) > 45)
+          step(end < touch.current ? 1 : -1)
+        touch.current = null
+      }}
+    >
+      {!current ? (
+        <p className="m-auto" role="status">
+          {error || 'Opening project images…'}
+        </p>
+      ) : (
+        <>
+          <img
+            className="absolute inset-0 h-full w-full object-contain"
+            src={current.image}
+            alt={current.caption || info.project + ' · ' + current.label}
+          />
+          <div
+            aria-live="polite"
+            className="absolute top-4 left-4 max-w-[85%] rounded-(--mutiny-radius) bg-(--mutiny-panel)/95 px-4 py-2 text-sm"
+          >
+            <strong>{current.label}</strong> {current.caption}
+          </div>
+          {count > 1 && (
+            <div className="absolute right-4 bottom-4 left-4 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 rounded-full bg-(--mutiny-panel)/95 p-1 text-sm">
+                <Button
+                  className="size-10 rounded-full"
+                  aria-label="Previous view"
+                  variant="ghost"
+                  onClick={() => step(-1)}
+                >
+                  <ChevronLeft />
+                </Button>
+                {index + 1} / {count}
+                <Button className="size-10 rounded-full" aria-label="Next view" variant="ghost" onClick={() => step(1)}>
+                  <ChevronRight />
+                </Button>
+              </div>
+              {info.revision !== null && (
+                <Button variant="outline" className="h-11 rounded-full" onClick={() => show(photos.length)}>
+                  {info.wireframe ? 'Explore wireframe' : 'View 3D tour'}
+                  <ArrowRight />
+                </Button>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+function Preview({
+  revision,
+  wireframe,
+  back,
+}: {
+  revision: number
+  wireframe: boolean
+  back?: (() => void) | undefined
+}) {
   const [snapshot, setSnapshot] = useState<z.infer<typeof frozenWalk>>()
   const [error, problem] = useState('')
   const [walking, walk] = useState(false)
+  // Enter Walk with the loaded viewer. Restore the authored arrival when leaving.
+  const [visit, reset] = useState(0)
   const [attempt, retry] = useState(0)
   const enter = useCallback(() => walk(true), [])
   useEffect(() => {
@@ -72,14 +174,7 @@ function Preview({ revision }: { revision: number }) {
     return () => abort.abort()
   }, [revision, attempt])
   return (
-    <section
-      aria-label="Project preview"
-      className={
-        walking
-          ? 'fixed inset-0 z-50 flex flex-col'
-          : 'relative flex h-[36svh] min-h-60 w-full shrink-0 flex-col overflow-hidden md:h-full md:min-h-0 md:w-auto md:flex-1'
-      }
-    >
+    <section aria-label="Project preview" className={walking ? 'fixed inset-0 z-50 flex flex-col' : panel}>
       {error ? (
         <div className="m-auto p-5 text-center">
           <p role="alert">{error}</p>
@@ -88,35 +183,61 @@ function Preview({ revision }: { revision: number }) {
           </Button>
         </div>
       ) : snapshot ? (
-        <Scene key={String(walking)} snapshot={snapshot} enter={walking ? undefined : enter} />
+        <Scene
+          wireframe={wireframe}
+          key={visit + String(wireframe)}
+          snapshot={snapshot}
+          enter={walking ? undefined : enter}
+        />
       ) : (
         <p role="status" className="m-auto">
           Opening the 3D model…
         </p>
       )}
+      {back && !walking && (
+        <Button variant="outline" className="absolute top-4 left-1/2 z-10 -translate-x-1/2 rounded-full" onClick={back}>
+          <ChevronLeft /> Images
+        </Button>
+      )}
       {walking && (
-        <Button variant="outline" className="absolute top-4 left-4 z-50" onClick={() => walk(false)}>
+        <Button variant="outline" className="absolute top-4 left-4 z-50" onClick={() => { reset(n => n + 1); walk(false) }}>
           <X /> Back to booking
         </Button>
       )}
     </section>
   )
 }
-function Scene({ snapshot, enter }: { snapshot: z.infer<typeof frozenWalk>; enter: (() => void) | undefined }) {
+function Scene({
+  snapshot,
+  enter,
+  wireframe,
+}: {
+  wireframe: boolean
+  snapshot: z.infer<typeof frozenWalk>
+  enter: (() => void) | undefined
+}) {
   const [error, problem] = useState('')
-  const current = useMemo(() => ({
-    frozen: snapshot,
-    url: '',
-    protocols: [],
-    closedCode: GUEST_CLOSED,
-    meshFile: (digest: string, signal: AbortSignal) => postBooking({ action: 'scene', key, digest }, signal),
-  }), [snapshot])
-  return error ? <p role="alert">{error}</p> : <GuestWalk line={current} onWalk={enter} onOut={problem} />
+  const current = useMemo(
+    () => ({
+      frozen: snapshot,
+      url: '',
+      protocols: [],
+      closedCode: GUEST_CLOSED,
+      meshFile: (digest: string, signal: AbortSignal) => postBooking({ action: 'scene', key, digest }, signal),
+    }),
+    [snapshot],
+  )
+  return error ? (
+    <p role="alert">{error}</p>
+  ) : (
+    <GuestWalk wireframe={wireframe} line={current} onWalk={enter} onOut={problem} />
+  )
 }
 
 const stamp = (time: number, zone: string, opts: Intl.DateTimeFormatOptions) =>
   new Intl.DateTimeFormat(undefined, { timeZone: zone, ...opts }).format(time)
-const summary = (time: number, zone: string) => stamp(time, zone, { dateStyle: 'full', timeStyle: 'short' }) + ' · ' + zone
+const summary = (time: number, zone: string) =>
+  stamp(time, zone, { dateStyle: 'full', timeStyle: 'short' }) + ' · ' + zone
 
 function Schedule({ info }: { info: Info }) {
   const [week, turn] = useState(0)
@@ -147,19 +268,19 @@ function Schedule({ info }: { info: Info }) {
   }, [week, refresh])
   const slots = useMemo(() => {
     const days = new Map<string, number[]>()
-    const fmt = new Intl.DateTimeFormat(undefined, {timeZone:zone, month:'short', day:'numeric',year:'numeric'})
-    for(const t of times ?? []) {
+    const fmt = new Intl.DateTimeFormat(undefined, { timeZone: zone, month: 'short', day: 'numeric', year: 'numeric' })
+    for (const t of times ?? []) {
       const date = fmt.format(t)
-      if(!days.has(date)) days.set(date,[])
+      if (!days.has(date)) days.set(date, [])
       days.get(date)?.push(t)
     }
     return days
-  },[times,zone])
+  }, [times, zone])
   const day = selected || [...slots.keys()][0] || ''
   const open = slots.get(day) ?? []
-  const fmt = new Intl.DateTimeFormat(undefined,{timeZone:zone,hour:'numeric',minute:'2-digit'})
-  const labels = open.map(t=>fmt.format(t))
-  const repeated = new Set(labels).size!==labels.length
+  const fmt = new Intl.DateTimeFormat(undefined, { timeZone: zone, hour: 'numeric', minute: '2-digit' })
+  const labels = open.map((t) => fmt.format(t))
+  const repeated = new Set(labels).size !== labels.length
   const first = times?.[0]
   const changeWeek = (k: number) => {
     turn(k)
@@ -298,7 +419,7 @@ function Schedule({ info }: { info: Info }) {
       ) : (
         <>
           <div className="grid max-h-48 grid-cols-2 gap-2 overflow-auto">
-            {open.map((t,i) => (
+            {open.map((t, i) => (
               <Button
                 key={t}
                 aria-pressed={time === t}
@@ -306,7 +427,9 @@ function Schedule({ info }: { info: Info }) {
                 variant={time === t ? 'default' : 'outline'}
                 onClick={() => choose(t)}
               >
-                {repeated ? stamp(t, zone, {hour:'numeric', minute:'2-digit',timeZoneName:'shortOffset'}) : labels[i]}
+                {repeated
+                  ? stamp(t, zone, { hour: 'numeric', minute: '2-digit', timeZoneName: 'shortOffset' })
+                  : labels[i]}
               </Button>
             ))}
           </div>
@@ -324,27 +447,35 @@ export function Booking() {
   const [error, tell] = useState('')
   useEffect(() => {
     let stopped = false
-    const load = () =>
-      void ask({ action: 'info', key }, publicInfo)
-        .then((i) => {
-          if (!stopped) {
-            set(i)
-            tell('')
-          }
-        })
-        .catch((e) => {
-          if (!stopped) tell(message(e))
-        })
-    load()
+    let loading = false
+    async function load() {
+      if (loading || stopped) return
+      loading = true
+      try {
+        const response = await postBooking({ action: 'info', key })
+        // A transient refresh failure must not erase a form, a confirmation or an active walk.
+        if (!stopped && response.status === 404) set(undefined)
+        const next = await readAnswer(response, publicInfo, 'load this invitation')
+        if (!stopped) {
+          set(next)
+          tell('')
+        }
+      } catch (e) {
+        if (!stopped) tell(message(e))
+      } finally {
+        loading = false
+      }
+    }
+    void load()
     const timer = setInterval(() => {
-      if (!document.hidden) load()
+      if (!document.hidden) void load()
     }, 30000)
     return () => {
       stopped = true
       clearInterval(timer)
     }
   }, [])
-  if (error || !info)
+  if (!info)
     return (
       <p className="m-auto p-6" role="status">
         {error || 'Opening your invitation…'}
@@ -354,8 +485,8 @@ export function Booking() {
     <div style={color(info)} className="flex h-dvh min-h-0 flex-col overflow-auto md:flex-row md:overflow-hidden">
       <aside
         className={
-          'order-2 flex shrink-0 flex-col justify-center gap-2 p-6 md:order-1 md:h-full md:justify-start md:overflow-auto md:p-9 xl:p-12 ' +
-          (info.revision === null ? 'mx-auto w-full max-w-lg' : 'md:w-1/3 md:min-w-96')
+          'flex shrink-0 flex-col justify-center gap-2 p-6 max-md:order-2 md:h-full md:justify-start md:overflow-auto md:p-9 xl:p-12 ' +
+          (!info.gallery && info.revision === null ? 'mx-auto w-full max-w-lg' : 'md:w-1/3 md:min-w-96')
         }
       >
         <div className="my-auto break-words">
@@ -365,7 +496,11 @@ export function Booking() {
           </div>
         </div>
       </aside>
-      {info.revision !== null && <Preview revision={info.revision} />}
+      {info.gallery ? (
+        <Gallery info={info} key={info.gallery} />
+      ) : (
+        info.revision !== null && <Preview revision={info.revision} wireframe={!!info.wireframe} />
+      )}
     </div>
   )
 }
@@ -388,8 +523,22 @@ export function Appointment({ room }: { room: (token: string) => ReactNode }) {
         <Brand info={info} />
         <p>{summary(info.start, localZone)}</p>
         {info.host ? (
-          <Button asChild>
-            <a href={info.host}>Start Mutiny Meet</a>
+          <Button
+            disabled={waiting}
+            onClick={() => {
+              const destination = info.host
+              if (!destination) return
+              wait(true)
+              tell('')
+              void ask({ action: 'start', key }, ok)
+                .then(() => location.assign(destination))
+                .catch((e) => {
+                  tell(message(e))
+                  wait(false)
+                })
+            }}
+          >
+            Start Mutiny Meet
           </Button>
         ) : (
           <form

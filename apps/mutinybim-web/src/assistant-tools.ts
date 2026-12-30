@@ -873,7 +873,9 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         ];
         if (request.action === "meetingLink") reasons.unshift(
           "Anyone with the URL can see the project name and book a time on your calendar. Your assistant receives the URL.",
-          request.preview ? "Share the current guest view and future changes with everyone who has this link." : "No preview.",
+          request.preview ? "Share the full current guest view and future changes with everyone who has this link." : "No public 3D model.",
+          ...(request.presentation?.model === "wireframe" ? ["Wireframe changes appearance only. The underlying guest data is shared."] : []),
+          ...(request.presentation?.album ? ["Share staged project images from album " + request.presentation.album + ". Verify image rights and labels before approving."] : []),
           "Duration in minutes: " + (request.duration ?? "inherited"),
         );
         if (request.action === "revokeMeetingLink") reasons.unshift("Link: " + request.id);

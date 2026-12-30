@@ -65,8 +65,37 @@ const title = z
   .min(1)
   .max(90)
   .regex(/^[^\p{Cc}]+$/u);
+export const slide = z.object({
+  image: z
+    .string()
+    .max(600000)
+    .regex(/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/),
+  label: z.enum(["AI concept", "Rendering", "Photograph"]),
+  caption: z.string().trim().max(100),
+});
+export const slides = z.array(slide).min(1).max(3);
+export type Slide = z.infer<typeof slide>;
+export const presentation = z.object({
+  album: z.uuid().optional(),
+  model: z.enum(["none", "wireframe", "tour"]),
+});
+export type Presentation = z.infer<typeof presentation>;
+// A caller sets a ceiling and declares what's ready. Nothing here evaluates a
+// sales lead, requests generation, or promotes a link when more data appears.
+export function planPresentation(
+  ceiling: Presentation["model"],
+  ready: Presentation["model"],
+  album?: string,
+): Presentation {
+  const model =
+    ceiling === "none" || ready === "none" ? "none" : ceiling === "tour" && ready === "tour" ? "tour" : "wireframe";
+  return { model, ...(album ? { album } : {}) };
+}
 export const bookingAsk = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("settings"), team }),
+  z.object({ action: z.literal("settings"), team, model: model.optional() }),
+  z.object({ action: z.literal("album"), model, slides }),
+  z.object({ action: z.literal("pictures"), key: walkKey }),
+  z.object({ action: z.literal("present"), id: z.uuid(), presentation }),
   z.object({ action: z.literal("save"), team, brand, schedule: schedule.nullable() }),
   z.object({ action: z.literal("disconnect") }),
   z.object({ action: z.literal("connect") }),
@@ -76,6 +105,7 @@ export const bookingAsk = z.discriminatedUnion("action", [
     model,
     title,
     preview: z.boolean(),
+    presentation: presentation.optional(),
     duration: z.number().int().min(5).max(240).nullable(),
   }),
   z.object({ action: z.literal("revoke"), id: z.uuid() }),
@@ -89,10 +119,12 @@ export const bookingAsk = z.discriminatedUnion("action", [
     email: z.email().max(254),
   }),
   z.object({ action: z.literal("lobby"), key: walkKey }),
+  z.object({ action: z.literal("start"), key: walkKey }),
   z.object({ action: z.literal("join"), key: walkKey, name: guestName }),
   z.object({ action: z.literal("scene"), key: walkKey, digest: z.string().max(200).optional() }),
 ]);
 export const settingsAnswer = z.looseObject({
+  project: z.string().optional(),
   brand,
   schedule: schedule.nullable(),
   connected: z.boolean(),
@@ -108,6 +140,8 @@ export const publicInfo = z.looseObject({
   minutes: z.number(),
   days: z.number(),
   revision: z.number().nullable(),
+  gallery: z.string().nullable().optional(),
+  wireframe: z.boolean().optional(),
 });
 export const lobbyInfo = publicInfo.extend({
   start: z.number(),
