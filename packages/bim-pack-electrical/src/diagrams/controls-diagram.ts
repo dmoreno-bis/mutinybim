@@ -130,13 +130,14 @@ function collectControlZones(elements: Elements, hints: DiagramHints): {
   }
 
   const panelMap = new Map<ElementId, { id: ElementId; name: string; ratings: string }>();
-  const registerPanel = (link: ServiceLink | undefined) => {
+  const registerPanel = (link: ServiceLink | undefined, draw: boolean) => {
     if (!link) return null;
     reads.add(link.id);
     const src = elements[link.source.elementId];
     if (src?.kind !== "part") return null;
     reads.add(src.id);
     reads.add(src.typeId);
+    if (!draw) return null;
     let rec = panelMap.get(src.id);
     if (!rec) {
       const dist = distributionOf(elements, src);
@@ -166,10 +167,13 @@ function collectControlZones(elements: Elements, hints: DiagramHints): {
       const rmObj = roomOf(elements, p);
       const rm = rmObj ? (roomText(rmObj) ?? "").trim() : "";
       if (rm) rooms.add(rm);
-      const ckt = fieldText(elements, p.id, "circuit").trim();
+      // A separately powered controller signals the loads. Its supply
+      // belongs to the controller, not to the lighting home run or badge.
+      const feedsZone = loads.length === 0 || !isLightingController(p, t);
+      const ckt = feedsZone ? fieldText(elements, p.id, "circuit").trim() : "";
       if (ckt) circuits.add(ckt);
       const link = linkByMember.get(p.id);
-      const pnl = registerPanel(link);
+      const pnl = registerPanel(link, feedsZone);
       if (pnl) feeds.set(pnl.id, pnl);
       protocol = preferZoneProtocol(protocol, readControlProtocol(p, t));
       const em = emergencyModeOf(p, t);
