@@ -109,6 +109,7 @@ import {
   type WalkProfile,
   type WalkCourse,
   walkMapAt,
+  walkStart as modelWalkStart,
   walkCourseSchema,
   walkProfileSchema,
   type ViewAtmosphere,
@@ -667,12 +668,19 @@ function showcaseRelease(ctx: ScriptContext, request: ShowcaseRequest): void {
   recordShowcase(ctx, result.data);
 }
 
+function walkStart(ctx: ScriptContext, place = 0) {
+  if (!Number.isSafeInteger(place) || place < 0) throw new ScriptRunError("Choose a whole Walk starting place of zero or more.");
+  return onCompleteWorking(ctx, "rendering.walkStart", ({ elements }) => modelWalkStart(elements, { place }));
+}
+
 function walkMap(ctx: ScriptContext, elevation: Measure) {
   const feetMm = mm(elevation, "rendering.walkMap elevation");
   return onCompleteWorking(ctx, "rendering.walkMap", ({ elements }) => walkMapAt(elements, feetMm));
 }
 
 export interface RenderingKit {
+  /** Default whole-building entry and facing point in plan millimetres. Requires reads: { all: true }. */
+  walkStart(place?: number): ReturnType<typeof walkStart>;
   /** The same plan Walk shows at this elevation. Requires reads: { all: true }. */
   walkMap(elevation: Measure): ReturnType<typeof walkMap>;
   /** Build a private snapshot for inspection. No host permissions are changed. */
@@ -2983,6 +2991,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     attachVisualAsset,
     realisticView,
     walkthroughPreset,
+    walkStart: (place) => walkStart(ctx, place),
     walkMap: (elevation) => walkMap(ctx, elevation),
     showcaseSnapshot: () => prepareShowcase(ctx),
     meetingLink: (request) => meetingLink(ctx, request),
@@ -3011,6 +3020,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
 }
 
 export interface RenderingNamespace {
+  walkStart(ctx: ScriptContext, place?: number): ReturnType<typeof walkStart>;
   walkMap(ctx: ScriptContext, elevation: Measure): ReturnType<typeof walkMap>;
   showcaseSnapshot(ctx: ScriptContext): ReturnType<typeof prepareShowcase>;
   meetingLink(ctx: ScriptContext, request: MeetingRequest): void;
@@ -3068,6 +3078,7 @@ export const rendering: RenderingNamespace = Object.assign((ctx: ScriptContext) 
   return createRenderingKit(ctx);
 }, {
   walkMap,
+  walkStart,
   showcaseSnapshot(ctx: ScriptContext) { return prepareShowcase(ctx); },
   meetingLink,
   showcaseRelease,
