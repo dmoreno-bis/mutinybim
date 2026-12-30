@@ -866,8 +866,9 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         // A matching save or publication already exists. Reading it again
         // after a lost response needs no second approval and cannot mutate.
         if ((request.action === "save" && preview.id) || (request.action === "publish" && preview.link)) return preview;
-        const summary = request.action === "publish"
-          ? (preview.fileName ? "Make this walk and its included drawings public" : "Make this saved walkthrough public")
+        const summary = request.action === "cover" ? (request.link ? "Change a public showcase cover" : "Change a private snapshot cover")
+          : request.action === "publish"
+            ? (preview.fileName ? "Make this walk, cover and included drawings public" : "Make this saved walkthrough public, including its cover")
           : request.action === "withdraw" ? "Disable the public walk, drawings, embed and listings"
           : "Save a private showcase snapshot";
         const reasons = [
@@ -883,6 +884,11 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
           "Anyone with the link can open or embed this release. Confirm you have permission to publish it.",
           `Mutiny BIM homepage: ${request.listed ? "Yes" : "No"} · Company portfolio: ${request.portfolio ? "Yes" : "No"}`,
           `Review the snapshot: ${preview.previewUrl}`,
+        );
+        if (request.action === "cover") reasons.unshift(
+          request.link ? "The new image will be public immediately at " + String(preview.url) : "The snapshot stays private.",
+          request.source === "render" ? `Use ${JSON.stringify(preview.renderName)}. Review the picture at ${preview.renderPreview}`
+            : "Restore the automatic view of the pinned model. If unavailable, remove the custom cover.",
         );
         if (request.action === "withdraw") reasons.unshift("Retire this link permanently: " + String(preview.url));
         const binding = digestSha512(canonicalJson({ grant: grant.grantId, modelId, revision, request, preview }));
