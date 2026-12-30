@@ -11,6 +11,7 @@ export * from "./apply";
 export { importSourceOf } from "./source-of";
 export { disciplineDraws, drawnDisciplinesOf, importedDisciplinesOf } from "./imported-disciplines";
 export { IMPORT_CLASSIFICATION_LEFT_OUT_NAMED, importedClassificationSystem, type ImportedClassification } from "./classification-codes";
+export { IMPORT_WORK_SCHEDULE_DETAILS_NAMED, storeImportedWorkSchedule, type ImportedWorkSchedule } from "./work-schedule";
 export * from "./replaced-links";
 export { IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, ambiguousImportSourceIds, recordImportObjectEvidence } from "./object-evidence";
 export { importLevelSource } from "./field-evidence";

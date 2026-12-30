@@ -257,7 +257,7 @@ function checkZones(e: Edit, zoneIds: readonly string[] | undefined): void {
 }
 
 /** Kinds that carry a stage: built core/classified kinds, ceilings, fittings, and any registered physical add-on kind. */
-function takesStage(el: BimElement): boolean {
+export function takesStage(el: BimElement): boolean {
   if (isCoreElement(el) || isClassifiedElement(el) || el.kind === "ceiling" || el.kind === "run_fitting") return true;
   const row = elementKindTable().row(el.kind);
   return row !== undefined && kindNatureOf(row) === "physical";
