@@ -149,7 +149,9 @@ function ReviewPanel({ dock, model, modelName, modelId, branchId, userId, onOpen
   const [showComparison, setShowComparison] = useState(false)
   const [result, setResult] = useState<Result | null>(null)
   const [publicationComparison, setPublicationComparison] = useState<PublicationComparison | null>(null)
-  const publication = usePublicationReview({ access: result?.publication,
+  const expectedModelId = branchId ? branchModelId(modelId, branchId) : modelId
+  const acceptedCopy = model?.modelId === expectedModelId ? model : null
+  const publication = usePublicationReview({ access: result?.publication, model: acceptedCopy,
     fallback: result && 'error' in result ? result.error : undefined,
     onComparison: onComparison ? setPublicationComparison : undefined })
   const trigger = useRef<HTMLButtonElement>(null)
@@ -273,7 +275,6 @@ function ReviewPanel({ dock, model, modelName, modelId, branchId, userId, onOpen
     trigger.current?.focus()
   }
 
-  const expectedModelId = branchId ? branchModelId(modelId, branchId) : modelId
   const panel = visible && (
     <aside id={panelId} aria-labelledby={panelId + '-title'} aria-describedby={panelId + '-copy'}
       className="flex max-h-[58dvh] min-h-0 w-full shrink-0 flex-col gap-3 overflow-y-auto overscroll-contain border-t border-(--mutiny-border) bg-(--mutiny-surface) px-4 pb-4 text-sm lg:max-h-none lg:w-[min(40vw,36rem)] lg:border-t-0 lg:border-l"
@@ -317,7 +318,7 @@ function ReviewPanel({ dock, model, modelName, modelId, branchId, userId, onOpen
                   {result.detail.comparison && result.watch && onComparison && <Button type="button" onClick={() => setShowComparison(true)}>
                     Compare in model
                   </Button>}
-                  <SharedSheet model={result.watch && model?.modelId === expectedModelId ? model : null} detail={result.detail} title={review.title} alternative={alternative} />
+                  <SharedSheet model={result.watch ? acceptedCopy : null} detail={result.detail} title={review.title} alternative={alternative} />
                 </>
               ) : review.detailKey && result.context?.selected ? (
                 <Button type="button" variant="outline" size="sm"
