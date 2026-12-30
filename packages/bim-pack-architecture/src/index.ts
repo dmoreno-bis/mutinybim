@@ -56,6 +56,7 @@ export { checkRoomLayout, type LayoutClash, type LayoutClashKind, type LayoutPie
 export { ROOM_LAYOUT_SHEET, ROOM_LAYOUT_SHEET_ID } from "./room-layout-sheet";
 export { furnitureList, type FurnitureList, type FurnitureListLine, type FurnitureListOptions, type FurnitureProblem, type FurnitureProblemKind, type FurnitureRow } from "./furniture-list";
 export * from "./ffe-schedule";
+export * from "./ffe-finish-legend";
 export { FURNITURE_LIST_SHEET, FURNITURE_LIST_SHEET_ID, parseFurnitureLines } from "./furniture-list-sheet";
 export { type SunContext, type SunContextOptions, type SunCounted, type SunNotAssessed, type SunShadeBody } from "./sun-context";
 export { SUN_HOURS_NOT_COUNTED, sunHours, type SunHours, type SunHoursOptions, type SunPlace, type SunPlaceSpec } from "./sun-hours";
