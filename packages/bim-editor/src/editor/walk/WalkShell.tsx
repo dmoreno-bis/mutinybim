@@ -106,6 +106,7 @@ function OnFoot({ viewer, edit, hint, walk: { me, view } }: Pick<Props, 'walk'> 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || typingInField(e.target)) return
+      if (e.isComposing || (e.target instanceof Element && e.target.closest('dialog[open], [role="dialog"], [role="alertdialog"]'))) return
       e.preventDefault()
       e.stopImmediatePropagation()
       viewer.setGameWalk(false)

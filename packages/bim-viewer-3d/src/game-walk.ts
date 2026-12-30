@@ -1764,6 +1764,7 @@ export class GameWalkController {
       const onKeyDown = (e: KeyboardEvent) => {
         if (!this.active) return;
         if (isTyping(e.target)) return;
+        if (e.isComposing || (e.target instanceof Element && e.target.closest('dialog[open], [role="dialog"], [role="alertdialog"]'))) return;
 
         if (e.code === "Escape") {
           if (e.defaultPrevented) return;
@@ -1771,7 +1772,7 @@ export class GameWalkController {
           this.stop();
           return;
         }
-        if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+        if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
         if (e.target instanceof Element && e.target.closest('[role="slider"]')) return;
         if (e.code === GAME_WALK_ACTIONS.jump) {
           if (e.target instanceof Element && e.target.closest('button, a[href], summary, [role="button"], [role="checkbox"], [role="switch"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="radio"], [role="tab"], [role="option"], [role="treeitem"], [role="listbox"], [role="tree"], [role="combobox"]')) return;
