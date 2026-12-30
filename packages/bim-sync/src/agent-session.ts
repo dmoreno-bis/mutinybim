@@ -260,6 +260,11 @@ export class AgentSession {
     return this.client.mergeIntoAvailable();
   }
 
+  /** The server records and enforces parent-only forks. */
+  branchParentOnlyAvailable(): boolean {
+    return this.client.branchParentOnlyAvailable();
+  }
+
   /** Main can restore a closed proposal under its original id. */
   branchReopenAvailable(): boolean {
     return this.client.branchReopenAvailable();

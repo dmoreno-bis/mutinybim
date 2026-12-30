@@ -25,7 +25,7 @@ import {
   type MergeResolution,
   type ModelState,
 } from "@permitzip/bim-kernel";
-import { commonAncestor, LineageError, lineageChain, lineageLookup, lineageModelId, mergeTarget } from "@permitzip/bim-kernel/lineages";
+import { commonAncestor, LineageError, lineageChain, lineageLookup, lineageModelId, mergeTarget, permitsMergeDestination } from "@permitzip/bim-kernel/lineages";
 import { answerCoverage, COVERAGE_WORDS, CoverageRefusal } from "./coverage";
 import { BRANCH_EDIT_REQUIRED, type BranchClientMessage, type BranchServerMessage } from "./protocol";
 import { answerUndoHistory } from "./undo-history";
@@ -133,6 +133,10 @@ export class BranchService {
     return this.opts.mergeInto !== undefined && isLineageStore(this.opts.registry);
   }
 
+  servesParentOnly(): boolean {
+    return this.servesMergeInto() && this.opts.registry.supportsParentOnly === true;
+  }
+
   /** Only Main can reopen proposals. Hosts that discard fork history must not advertise it. */
   servesReopen(): boolean {
     return !this.branch && this.opts.registry.reopen !== undefined;
@@ -209,13 +213,18 @@ export class BranchService {
       case "branch_create": {
         if (!who.canWrite) throw new BranchRefusal(BRANCH_EDIT_REQUIRED);
         const named = await this.namedFork(msg.from, who);
+        if (msg.parentOnly) {
+          if (!this.servesParentOnly()) throw new BranchRefusal("This server cannot enforce parent-only merges.");
+          if (!(named ? named.branch : this.branch)) throw new BranchRefusal("A parent-only branch must start from a branch other than Main.");
+        }
+        const policy = msg.parentOnly ? { parentOnly: true } : {};
         if (named) {
           const head = await named.history.headRevision();
           const from = msg.fromRevision ?? head;
           if (from < head) forkSteps(head, from, await named.history.changesBetween(from, head));
           else if (from > head) throw new BranchRefusal(`Version ${from} is newer than the branch it would start from (it is at version ${head}).`);
           if (named.branch) {
-            const branch = await createChildLineage(registry, { parent: named.branch, name: msg.name, baseRevision: from, createdBy: who.actorId });
+            const branch = await createChildLineage(registry, { ...policy, parent: named.branch, name: msg.name, baseRevision: from, createdBy: who.actorId });
             return { type: "branch_saved", requestId, branch: await this.withParent(branch) };
           }
           const forkSettings = named.history.settingsAt ? await named.history.settingsAt(from) : undefined;
@@ -229,7 +238,7 @@ export class BranchService {
         const forkSettings = this.opts.history.settingsAt ? await this.opts.history.settingsAt(from) : undefined;
         // Round 11 (L11): any copy can be a parent; a branch session makes a copy of itself.
         const branch = this.branch
-          ? await createChildLineage(registry, { parent: this.branch, name: msg.name, baseRevision: from, createdBy: who.actorId })
+          ? await createChildLineage(registry, { ...policy, parent: this.branch, name: msg.name, baseRevision: from, createdBy: who.actorId })
           : await registry.create({ baseModelId: this.baseModelId, name: msg.name, baseRevision: from, createdBy: who.actorId, ...(forkSettings ? { settings: forkSettings } : {}) });
         return { type: "branch_saved", requestId, branch: await this.withParent(branch) };
       }
@@ -510,6 +519,10 @@ export class BranchService {
     }
     const target = mergeTarget(links, lineage => merged.has(lineage.id));
     if (!target || (rights && !rightsOn(rights, target.lineage.id).has("read"))) throw new BranchRefusal(LINEAGE_RIGHTS_WORDS.noRead);
+    const source = links[0]?.lineage;
+    if (source?.returnPolicy === "parent_only" && (!permitsMergeDestination(source, target.lineage) || target.lineage.state !== "open")) {
+      throw new BranchRefusal("This branch can rebase only onto its original open parent branch.");
+    }
     if (mainOnly && target.lineage.parent !== null) throw new BranchRefusal(REBASE_ONTO_MAIN_NESTED);
   }
 
@@ -567,6 +580,9 @@ export class BranchService {
       throw new BranchRefusal(BRANCH_EDIT_REQUIRED);
     }
     const lookup = lineageLookup(rows.map((r) => r.lineage));
+    if (!permitsMergeDestination(sourceRow.lineage, targetRow.lineage)) {
+      throw new BranchRefusal("This branch can merge only into its original parent branch.");
+    }
     const ancestor = commonAncestor(lookup, source.branchId, target.branchId);
     const decided = () => Promise.all([host.decided(source.branchId), host.decided(target.branchId)]);
     await decided();
