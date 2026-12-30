@@ -7066,10 +7066,13 @@ export const equipment = {
         const instance: Record<string, string | number | boolean> = {};
         const pack: Record<string, string | number | boolean> = {};
         for (const [k, v] of Object.entries(candidate)) {
-          if (allowed.has(k)) {
-            instance[k] = v;
-          } else if (PACK_CONTROL_KEYS[k]) {
-            pack[PACK_CONTROL_KEYS[k] as string] = v;
+          const familyKey = allowed.has(k);
+          if (familyKey) instance[k] = v;
+          // Plan and schedule readers prefer a saved pack override. Keep an
+          // existing override in sync without creating one on every family.
+          const packKey = PACK_CONTROL_KEYS[k];
+          if (packKey && (!familyKey || (part.values[packKey] !== undefined && part.values[packKey] !== v))) {
+            pack[packKey] = v;
           }
         }
         return { instance, pack };
@@ -7077,8 +7080,14 @@ export const equipment = {
       if (Object.keys(split.instance).length === 0 && Object.keys(split.pack).length === 0) {
         throw new ScriptRunError(`equipment.controlZone could not write control parameters to "${partId}".`);
       }
-      if (Object.keys(split.instance).length > 0) ctx.edit({ type: "set_parameters", id: partId, scope: "instance", values: split.instance });
       const canWritePackValues = hasSliceFeature(ctx, ELEMENT_TYPES_FEATURE) && hasSliceFeature(ctx, PARTS_PACK_VALUES_FEATURE);
+      if (!canWritePackValues && Object.keys(split.instance).some(k => {
+        const key = PACK_CONTROL_KEYS[k];
+        return key !== undefined && split.pack[key] !== undefined;
+      })) {
+        throw new ScriptRunError(`equipment.controlZone cannot update the saved control override on "${partId}". Reconnect to a server that supports part pack values.`);
+      }
+      if (Object.keys(split.instance).length > 0) ctx.edit({ type: "set_parameters", id: partId, scope: "instance", values: split.instance });
       const needsPackForSwitchLeg = split.instance.switch_leg === undefined && split.pack["electrical.switch_leg"] !== undefined;
       if (Object.keys(split.pack).length > 0 && (canWritePackValues || needsPackForSwitchLeg)) {
         ctx.edit({ type: "set_element_values", elementIds: [partId], values: split.pack });
