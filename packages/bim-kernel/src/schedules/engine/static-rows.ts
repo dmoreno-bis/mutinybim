@@ -11,7 +11,7 @@ import type {
 } from "../definition";
 import { compileScheduleFilter, filterValueProblem } from "../filter-list";
 import type { CellEditPlan, ScheduleCellEdit } from "./edit";
-import { compareScheduleRows, scheduleSortKeys } from "./row-order";
+import { compareScheduleRows, sameGroupThrough, scheduleSortKeys } from "./row-order";
 import type { ScheduleEngineContext, ScheduleSession } from "./session";
 import {
   ScheduleDefinitionError,
@@ -389,7 +389,7 @@ class StaticScheduleSession implements ScheduleSession {
         const same =
           at !== undefined &&
           prev !== undefined &&
-          at.groupKeys.slice(0, depth + 1).every((value, i) => value === prev.groupKeys[i]);
+          sameGroupThrough(at.groupKeys, prev.groupKeys, depth);
         if (same) continue;
         const first = out[start];
         if (first) {

@@ -269,6 +269,24 @@ describe("schedule engine v2", () => {
     expect(rows.highlights?.get("mbh")?.has("wh-2")).toBe(false);
   });
 
+  it("keeps imported separators inside a label distinct from the boundary between groups", () => {
+    const elements = freeze({
+      ...baseRecord(),
+      a: part("a", "t-wh", "B\u001fC", { zone: "A", mbh: 10 }),
+      b: part("b", "t-wh", "C", { zone: "A\u001fB", mbh: 20 }),
+      c: part("c", "t-wh", "C", { zone: "A\u001eSB", mbh: 30 }),
+      d: part("d", "t-wh", "D", { zone: "A", mbh: 40 }),
+    });
+    const rows = buildRowSet({ elements, connections: [] }, {
+      ...HEATERS_AND_PUMPS,
+      itemize: false,
+      groups: ["zone", "mark"].map((path) => ({ path, header: true, footer: true, totals: true })),
+    }, ctx(1, registry));
+    expect(new Set(rows.rowKeys).size).toBe(4);
+    expect(rows.rowKeys).toContain("grouped:A\u001fD");
+    expect(new Set(rows.groups?.filter((g) => g.depth === 1).map((g) => g.key)).size).toBe(4);
+  });
+
   it("moves a row between distinct group labels that tie in natural order", () => {
     const def: ScheduleDefinitionV2 = {
       ...HEATERS_AND_PUMPS,

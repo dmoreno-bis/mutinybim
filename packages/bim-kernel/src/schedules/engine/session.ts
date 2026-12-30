@@ -46,7 +46,7 @@ import { V1_SCHEDULE_PROFILE_ID } from "./v1";
 import { FieldReaders, resolveStep, storedValueFits, type Elements, type FieldType, type PathReader } from "./fields";
 import { CAPITALS_SCHEDULE_PROFILE_ID, columnText } from "./cell-text";
 import { cellAt, rebuildColumn, toColumnValues } from "./column-values";
-import { compareScheduleRows, sameScheduleOrder, scheduleSortKeys } from "./row-order";
+import { compareScheduleRows, modelGroupKey, sameGroupThrough, sameScheduleOrder, scheduleSortKeys } from "./row-order";
 import { isStaticScheduleDefinition, openStaticSchedule, validateStaticScheduleDefinition } from "./static-rows";
 import { ScheduleDefinitionError, type CellValue, type ColumnId, type ColumnValues, type RowGroup, type RowHighlight, type RowKey, type RowPatch, type RowSet, type RowSetColumn, type RowUpsert, type ScheduleChange, type ScheduleProblem } from "./types";
 
@@ -695,7 +695,7 @@ class Session implements ScheduleSession {
   private revision: number;
   private readonly readers: FieldReaders;
   private readonly plans: readonly ColumnPlan[];
-  private readonly sortSpecs: readonly { readonly path: string; readonly reader: PathReader | null; readonly desc: boolean }[];
+  private readonly sortSpecs: readonly { readonly path: string; readonly column: number; readonly reader: PathReader | null; readonly desc: boolean }[];
   private readonly groupReaders: readonly (PathReader | null)[];
   /** How each group's value prints: as the first column of the same path prints it, else in the profile's own unit. */
   private readonly groupTexts: readonly ((v: CellValue) => string)[];
@@ -801,8 +801,14 @@ class Session implements ScheduleSession {
     const groupPaths = definition.groups.map((g) => g.path);
     const sortSpecs = scheduleSortKeys(groupPaths, definition.sort);
     const parameterPaths = new Set(definition.columns.flatMap((c) => (c.kind === "parameter" ? [c.path] : [])));
-    this.sortSpecs = sortSpecs.map((s) => ({ path: s.path, reader: planner.reader(s.path, undefined, parameterPaths.has(s.path)), desc: s.direction === "desc" }));
-    this.groupReaders = groupPaths.map((p) => planner.reader(p, undefined, parameterPaths.has(p)));
+    // Reuse typed cells for ordering and group headings. Looking up a parameter as a
+    // field can sort by an unrelated relationship, or return no value at all.
+    this.sortSpecs = sortSpecs.map(({ path, direction }) => {
+      const parameter = parameterPaths.has(path);
+      const column = plans.findIndex((p) => p.path === path && (p.def.kind === "parameter") === parameter);
+      return { path, column, reader: planner.reader(path, undefined, parameter), desc: direction === "desc" };
+    });
+    this.groupReaders = this.sortSpecs.slice(0, groupPaths.length).map((s) => s.reader);
     const display = grid && definition.display.profile === V1_SCHEDULE_PROFILE_ID ? PROFILE_US_FEET_INCHES : this.profile;
     this.texts = plans.map((p) => columnText(p.out, p.def, display, grid));
     this.groupTexts = groupPaths.map((path, g) => {
@@ -1039,10 +1045,14 @@ class Session implements ScheduleSession {
     }
     const sortKeys = this.sortSpecs.map((s) => {
       if (s.reader?.sortBy) return s.reader.sortBy(el, this.elements);
-      const v = s.reader ? this.readCell(at, s.path, reads) : null;
+      const v = s.column >= 0 ? cells[s.column] ?? null : s.reader ? this.readCell(at, s.path, reads) : null;
       return typeof v === "number" ? v : v === null ? null : typeof v === "boolean" ? (v ? "Yes" : "No") : v;
     });
-    const groupKeys = this.groupReaders.map((r, g) => (r ? (this.groupTexts[g]?.(r.read(el, this.elements, reads)) ?? "") : ""));
+    const groupKeys = this.groupReaders.map((r, g) => {
+      if (!r) return "";
+      const column = this.sortSpecs[g]?.column ?? -1;
+      return this.groupTexts[g]?.(column >= 0 ? cells[column] ?? null : r.read(el, this.elements, reads)) ?? "";
+    });
     const slot = elementOrder(this.elements).get(el.id) ?? Number.MAX_SAFE_INTEGER;
     return { key: el.id, el, elementId: el.id, elementIds: [el.id], classId, cells, varying: EMPTY_VARYING, reads: [...new Set(reads)], children: children ?? EMPTY_CHILDREN, highlights: new Map(), sortKeys, groupKeys, slot };
   }
@@ -1191,7 +1201,7 @@ class Session implements ScheduleSession {
     } else if (this.definition.groups.length > 0) {
       const byGroup = new Map<string, { first: Row; rows: Row[]; ids: string[] }>();
       for (const r of this.order) {
-        const groupKey = r.groupKeys.join("\u001f");
+        const groupKey = modelGroupKey(r.groupKeys);
         const g = byGroup.get(groupKey);
         if (g) {
           g.rows.push(r);
@@ -1318,12 +1328,12 @@ class Session implements ScheduleSession {
       for (let k = 1; k <= this.out.length; k++) {
         const prev = this.out[k - 1];
         const at = this.out[k];
-        const same = at !== undefined && prev !== undefined && at.groupKeys.slice(0, depth + 1).join("\u001f") === prev.groupKeys.slice(0, depth + 1).join("\u001f");
+        const same = at !== undefined && prev !== undefined && sameGroupThrough(at.groupKeys, prev.groupKeys, depth);
         if (same) continue;
         const first = this.out[start];
         if (first) {
           const totals = g.totals ? Object.fromEntries(this.computeTotals(start, k - start)) : undefined;
-          out.push({ key: first.groupKeys.slice(0, depth + 1).join("\u001f"), depth, label: labelOf(first.groupKeys[depth]), start, count: k - start, ...(totals ? { totals } : {}) });
+          out.push({ key: modelGroupKey(first.groupKeys, depth), depth, label: labelOf(first.groupKeys[depth]), start, count: k - start, ...(totals ? { totals } : {}) });
         }
         start = k;
       }

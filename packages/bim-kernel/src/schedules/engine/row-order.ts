@@ -43,3 +43,22 @@ export function sameScheduleOrder(a: OrderedRow, b: OrderedRow): boolean {
   return a.groupKeys.every((key, i) => key === b.groupKeys[i])
     && a.sortKeys.every((key, i) => compareValues(key, b.sortKeys[i] ?? null) === 0);
 }
+
+/** Compare the printed hierarchy without allocating two slices and strings at every row. */
+export function sameGroupThrough(a: readonly string[], b: readonly string[], depth: number): boolean {
+  for (let i = 0; i <= depth; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+/** Keep existing row keys, escaping imported record and unit separators inside a label. */
+export function modelGroupKey(labels: readonly string[], depth = labels.length - 1): string {
+  let key = "";
+  for (let i = 0; i <= depth; i++) {
+    const value = labels[i] ?? "";
+    if (i) key += "\u001f";
+    key += value.includes("\u001f") || value.includes("\u001e")
+      ? value.replaceAll("\u001e", "\u001eE").replaceAll("\u001f", "\u001eS")
+      : value;
+  }
+  return key;
+}
