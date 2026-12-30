@@ -69,6 +69,7 @@ import {
   timedWork,
 } from "@permitzip/bim-kernel";
 import { activePackSet, installedFirstPartyPacks, modelPackSet, modelStatePackSet, withModelStatePacks, withPackSet } from "@permitzip/bim-kernel/packs";
+import { policyContextSchema, policyForModel, type PolicyContext } from "@permitzip/bim-kernel/policy";
 import { scriptReadsSchema, type ScriptReads } from "@permitzip/bim-library";
 import type { ScanCloud } from "@permitzip/bim-kernel";
 import type { MergeProposalChecks } from "@permitzip/bim-lint";
@@ -264,6 +265,8 @@ export interface ModelSlice {
   readonly issuedAgain?: IssuedAgainRow[];
   /** `reads.stageAt`: the construction stage of the named elements at saved revisions, read by the host, or why it couldn't be read (#2350). */
   readonly stageAt?: ScriptStageAt;
+  /** Project/model-scoped read-only firm & project policy snapshot (lookup tables, design limits, lifecycle stage) attached by the host. */
+  readonly policy?: PolicyContext;
 }
 
 /** One element's construction stage at one saved revision (`schedule.stageAt`). */
@@ -384,6 +387,8 @@ export interface SliceModelOptions {
   readonly issuedAgain?: IssuedAgainRow[];
   /** `reads.stageAt`: what the host read of the named elements' stages at saved revisions (or why it couldn't). */
   readonly stageAt?: ScriptStageAt;
+  /** Project/model-scoped read-only firm & project policy snapshot attached by the host. */
+  readonly policy?: PolicyContext;
 }
 
 /** The calculation registry scripts run (pure: no files, no network). */
@@ -648,6 +653,7 @@ export const modelSliceSchema = z.object({
     }),
     z.object({ refused: z.string().min(1).max(2000) }),
   ]).optional(),
+  policy: policyContextSchema.optional(),
 });
 
 export class ScriptReadError extends Error {
@@ -1222,6 +1228,7 @@ function sliceNow(
     ...(reads.issuedAgain && options.issuedAgain ? { issuedAgain: options.issuedAgain } : {}),
     ...(reads.versionDelta && options.versionDelta ? { versionDelta: options.versionDelta } : {}),
     ...(reads.stageAt && options.stageAt ? { stageAt: options.stageAt } : {}),
+    ...(options.policy ? { policy: policyForModel(options.policy, model.modelId) } : {}),
   };
 }
 

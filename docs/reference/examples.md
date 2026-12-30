@@ -1058,6 +1058,65 @@ export default defineScript({
 });
 ```
 
+## Policy-driven structural beam serviceability check
+
+Evaluates structural beam deflections against the host's shared firm/project policy context (struct.deflection_limits lookup table, design limits, code_of_record.structural, and explicit member criteria) via structural.serviceability(ctx), reporting explicit missing-data states (unavailable_library, missing_table, invalid_table) without silently passing.
+
+Run it: `npm run example -- structural-serviceability-policy --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/structural-serviceability-policy.ts`](../../packages/bim-script/examples/structural-serviceability-policy.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Policy-driven structural beam serviceability evaluation.
+ *
+ * Reads the host's shared firm/project policy context (`struct.deflection_limits`
+ * lookup table, `design_limit` records, `code_of_record.structural`, and
+ * explicit member criteria) via `structural.serviceability(ctx)`.
+ *
+ * When no policy library or `struct.deflection_limits` table is configured,
+ * every beam is explicitly reported as unevaluated (`unavailable_library`,
+ * `missing_table`, or `invalid_table`) rather than silently passing.
+ */
+import { defineScript, structural } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {
+    levels: true,
+    kinds: ["beam", "column", "slab", "component", "part", "part_type", "element_type", "organization", "determination"],
+  },
+  parameters: {
+    beamId: { type: "text", label: "Optional beam element ID", default: "" },
+  },
+  run(ctx, params) {
+    const beamId = typeof params.beamId === "string" && params.beamId.trim() ? params.beamId.trim() : undefined;
+    const report = structural.serviceability(ctx, beamId ? { beamId } : {});
+    ctx.report("Structural serviceability", {
+      policyScopeKey: report.policyScopeKey,
+      policyRevision: report.policyRevision,
+      policyAvailability: report.policyAvailability,
+      tableStatus: report.tableStatus,
+      tableName: report.tableName,
+      tableLayer: report.tableLayer,
+      tableCitation: report.tableCitation,
+      tableReason: report.tableReason,
+      codeOfRecord: report.codeOfRecord,
+      beamCount: report.beams.length,
+      beams: report.beams.slice(0, 20).map((b) => ({
+        beamId: b.beamId,
+        mark: b.mark,
+        memberApplication: b.memberApplication,
+        status: b.status,
+        missingDataState: b.missingDataState,
+        statusLabel: b.statusLabel,
+        reason: b.reason,
+        governing: b.governing,
+      })),
+    });
+  },
+});
+```
+
 ## Foundation types, type-based schedules and concrete quantity summary
 
 Defines pad types F5.0 and F5.0A (same plan, different thickness and bars), a continuous footing type, a pile cap type and a pier type as element types of class struct.foundation_type, places footings and a pier that name them, draws one pad with no type that takes its own (F4.0), and creates the tag style that prints the type mark. The Pad, Continuous, Pile Cap, Pedestal, and Pier and Pile schedules show one row per type; the Concrete Quantity Summary sums every placed instance.
@@ -31179,6 +31238,51 @@ export default defineScript({
       notClosable: all.filter((b) => b.state !== "open" && b.state !== "merge_proposed").map((b) => ({ id: b.id, name: b.name, state: b.state })),
       note: all.length === 0 ? "No hosted branches on this model (or this server edits Main only)." : "Run again with step \"close\" and a target to close one.",
     });
+  },
+});
+```
+
+## Reopen a closed branch from Main
+
+Lists closed branch IDs. Run step "reopen" with one ID to resume editing that same branch, keeping its history and base revision. Showcase sheet G-707 uses the MEP test branch.
+
+Run it: `npm run example -- branch-reopen`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/branch-reopen.ts`](../../packages/bim-script/examples/branch-reopen.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Resume work on a closed branch from Main. Run inspect first, then use
+ * the closed branch's exact id with step "reopen". On Showcase, sheet
+ * G-707 uses the MEP copy from the branch-close walkthrough.
+ *
+ * Read-only start: npm run example -- branch-reopen
+ */
+import { branches, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {
+    step: {
+      type: "choice", label: "Step", default: "inspect",
+      choices: [
+        { value: "inspect", label: "List closed branches" },
+        { value: "reopen", label: "Reopen the selected branch" },
+      ],
+    },
+    target: { type: "text", label: "Closed branch ID from inspect", default: "", maxLength: 200 },
+  },
+  run(ctx, { step, target }) {
+    const closedBranches = branches.list(ctx).filter(b => b.state === "closed");
+    if (step === "inspect") {
+      ctx.report("Closed branches", closedBranches.map(b => ({ id: b.id, name: b.name, baseRevision: b.baseRevision })));
+      return;
+    }
+    if (step !== "reopen") throw new Error("Choose inspect or reopen.");
+    const closed = closedBranches.find(b => b.id === target.trim());
+    if (!closed) throw new Error("Run inspect on Main and copy the ID of a closed branch.");
+    branches.reopen(ctx, { target: closed.id });
+    ctx.label(`Reopen "${closed.name}" (${closed.id})`);
   },
 });
 ```

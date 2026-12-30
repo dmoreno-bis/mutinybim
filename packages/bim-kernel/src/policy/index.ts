@@ -4,5 +4,7 @@ export * from "./check";
 export * from "./findings";
 // Contract 1.11.0: firm lookup tables.
 export * from "./lookup-tables";
+// Shared, discipline-neutral policy context for model-driven evaluation.
+export * from "./context";
 // Spatial containment and routing-zone policy rules.
 export * from "./routing-zones";
