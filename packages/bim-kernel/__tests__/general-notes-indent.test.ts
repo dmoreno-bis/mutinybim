@@ -82,3 +82,19 @@ test("wide parent numbers carry their indent through native sublists", () => {
   assert(parent && child && child.left > parent.left);
   assert.equal(child.pieces[0]?.x, parent.left);
 });
+
+test("ordinary list bounds stay unchanged and a second section cannot reflow the first", () => {
+  const opts = { width: 35, height: null, size: 2.38 };
+  for (const kind of ["bullet", "numbered"] as const) {
+    const layout = layoutNote([{ runs: [{ text: body }], list: { kind, level: 0 } }], opts);
+    const block = { itemId: "a", origin: { x: 0, y: 0 }, rotation: 0, layout };
+    const left = layout.lines[0]?.left;
+    assert(left && left > 0);
+    assert.equal(textExtent(block).left, left);
+    assert.equal(textBlockMaskRect(block)?.x, left - 0.8);
+  }
+  const first = rows.slice(0, 2);
+  const together = layoutNote([...first, { runs: [{ text: "MECHANICAL GENERAL NOTES" }] },
+    { runs: [{ text: body }], list: { kind: "numbered", level: 0, start: 100000 } }], opts);
+  assert.deepEqual(together.lines.filter(l => l.paragraph < 2), layoutNote(first, opts).lines);
+});

@@ -149,6 +149,8 @@ export interface LaidOutLine {
   readonly baseline: number;
   /** Where the line's text starts and ends (trailing spaces excluded). */
   readonly left: number;
+  /** Only a General Notes row includes its marker in mask and leader bounds. */
+  readonly markerLeft?: number;
   readonly right: number;
   readonly pieces: readonly GlyphPiece[];
   readonly underlines: readonly UnderlineBar[];
@@ -319,21 +321,20 @@ export function noteMarkerColumns(paragraphs: readonly NoteParagraph[], size: nu
   const em = emForCapHeight(size);
   const heading = /^(?:(?:electrical|mechanical|plumbing|fire protection|architectural|structural|civil|site|lighting|power|mep|hvac)\s+)?general\s+notes\s*:?\s*(?:\(.*\))?$/i;
   const marker = /^((?:[a-z]{1,2}|\d+)[.)]|[•–*-])[ \t]+(?=\S)/i;
-  let active = false;
-  let column = textWidth("bold", "WW.", em);
+  let section: { width: number } | undefined;
   const rows = paragraphs.map((p, i) => {
     const text = p.runs.map(r => r.text).join("");
     const match = marker.exec(text);
     if (!p.list && !match) {
       // Plain paragraphs end the list. Empty spacers preserve its scope.
-      if (text.trim()) active = heading.test(text.trim());
+      if (text.trim()) section = heading.test(text.trim()) ? { width: textWidth("bold", "WW.", em) } : undefined;
       return null;
     }
-    if (!active || (p.align && p.align !== "left" && p.align !== "justify")) return null;
+    if (!section || (p.align && p.align !== "left" && p.align !== "justify")) return null;
     if (p.list) {
       const width = textWidth("regular", markers[i] ?? "", emForCapHeight(p.runs[0]?.size ?? size));
-      column = Math.max(column, width);
-      return { width, length: 0, body: 0 };
+      section.width = Math.max(section.width, width);
+      return { section, width, length: 0, body: 0 };
     }
     if (!match?.[1]) return null;
     const length = match[1].length;
@@ -345,13 +346,14 @@ export function noteMarkerColumns(paragraphs: readonly NoteParagraph[], size: nu
       remaining -= part.length;
       if (!remaining) break;
     }
-    column = Math.max(column, width);
-    return { width, length, body: match[0].length };
+    section.width = Math.max(section.width, width);
+    return { section, width, length, body: match[0].length };
   });
-  const indent = column + MARKER_GAP_EM * em;
   return rows.map((row, i) => {
+    if (!row) return null;
+    const indent = row.section.width + MARKER_GAP_EM * em;
     const level = paragraphs[i]?.list?.level ?? 0;
-    return row && { ...row, indent: (level + 1) * indent, markerX: level * indent };
+    return { width: row.width, length: row.length, body: row.body, indent: (level + 1) * indent, markerX: level * indent };
   });
 }
 
@@ -552,7 +554,7 @@ export function layoutNote(paragraphs: readonly NoteParagraph[], opts: LayoutOpt
         const mw = textWidth("regular", marker, em);
         pieces.unshift({ ...wordsOfPiece(marker, layoutCharacters(marker)), x: column?.markerX ?? (indent - em * MARKER_GAP_EM - mw), baseline, width: mw, face: "regular", em, color: first?.color ?? null, marker: true });
       }
-      lines.push({ paragraph: pi, top, height, baseline, left, right, pieces, underlines });
+      lines.push({ paragraph: pi, top, height, baseline, left, right, pieces, underlines, ...(column && li === 0 ? { markerLeft: column.markerX } : {}) });
     });
   });
 
