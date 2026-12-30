@@ -792,7 +792,36 @@ export class RunPropagator {
     for (const p of f.ports) if (p.link) this.settleInto(p.link, fall, cause, wave);
   }
 
-  /** Slide a branch fitting to `s` on its host, dragging its branch with it. On a pitched pipe trunk the branch moves in plan and takes the trunk's fall through `settleInto`, so a plumb foot absorbs the change in height. */
+  /** True when the branch reachable from `ref` contains a plumb segment, flex, or takeoff on a plumb trunk that can absorb a vertical takeoff fall. */
+  private branchReachesVertical(ref: PortRef): boolean {
+    const seen = new Set<ElementId>();
+    const queue: PortRef[] = [ref];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      if (seen.has(cur.elementId)) continue;
+      seen.add(cur.elementId);
+      const el = this.current(cur.elementId);
+      if (el.kind === "run_segment") {
+        if (el.flex !== undefined || parallel({ x: 0, y: 0, z: 1 }, segmentAxis(el))) return true;
+        const far = cur.port === "start" ? el.links.end : cur.port === "end" ? el.links.start : undefined;
+        if (far) queue.push(far);
+        for (const bid of el.branches) {
+          const b = this.current(bid);
+          if (b.kind !== "run_fitting") continue;
+          for (const p of b.ports) if (p.link) queue.push(p.link);
+        }
+      } else if (el.kind === "run_fitting") {
+        if (el.host) {
+          const host = this.current(el.host.segmentId);
+          if (host.kind === "run_segment" && parallel({ x: 0, y: 0, z: 1 }, segmentAxis(host))) return true;
+        }
+        for (const p of el.ports) if (p.id !== cur.port && p.link) queue.push(p.link);
+      }
+    }
+    return false;
+  }
+
+  /** Slide a branch fitting to `s` on its host, dragging its branch with it. On a pitched pipe trunk whose branch reaches a plumb foot, the branch moves in plan and takes the trunk's fall through `settleInto`, so the plumb foot absorbs the change in height; otherwise the branch follows the full 3D slide along the trunk's pitch. */
   slide(f: RunFitting, s: number): void {
     if (!f.host) throw new KernelError("wrong_kind", `${f.label} isn't on a trunk, so it doesn't slide`, [f.id]);
     const host = this.current(f.host.segmentId);
@@ -802,11 +831,12 @@ export class RunPropagator {
     const d = round3(sub3(at.branch, f.ports[0]?.position ?? at.branch));
     const pitched = host.domain === "pipe" && Math.abs(axis.z) > EPS && Math.abs(axis.z) <= PITCH_SIN;
     const fall = pitched ? Math.round(d.z * 1000) / 1000 : 0;
+    const splitFall = Math.abs(fall) > EPS && f.ports.some((p) => p.link && this.branchReachesVertical(p.link));
     this.moved.set(host.id, scale3(d, 0));
-    this.moved.set(f.id, pitched ? { x: d.x, y: d.y, z: 0 } : d);
+    this.moved.set(f.id, splitFall ? { x: d.x, y: d.y, z: 0 } : d);
     this.set({ ...f, host: { ...f.host, s }, position: at.onAxis, ports: at.ports });
-    this.followOtherBranches(f, at.ports, null, Math.abs(fall) > EPS);
-    if (Math.abs(fall) > EPS) this.settleTakeoffFall(f, fall);
+    this.followOtherBranches(f, at.ports, null, splitFall);
+    if (splitFall) this.settleTakeoffFall(f, fall);
   }
 
   /** Push each branch of a hosted fitting by how far its own opening moved (both branches of a double fitting; `except` came in through one; `levelOnly` sends only the plan shift when slope fall is settled separately). */
