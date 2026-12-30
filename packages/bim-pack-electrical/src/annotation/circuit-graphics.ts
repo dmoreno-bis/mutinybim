@@ -4,6 +4,7 @@ import { electricalLinkDesign } from "../catalog/feeder-types";
 import { readBranchWireSettings, DEFAULT_BRANCH_WIRE_SETTINGS } from "../circuiting/wire-settings";
 import {
   drawingCaps,
+  estimateTextWidthMm,
   peerReads,
   VIEW_LINK_SWEEP_FEATURE,
   rotatePlanVector,
@@ -1568,12 +1569,16 @@ function hasSymbolSubscript(model: ModelState, part: PartInstance): boolean {
 
 const switchLetterSize = (labelSize: number) => Math.max(1.7, Math.min(labelSize * 0.85, 2.2));
 
+// Reserve the printed cap width even while picking outside the sheet draw pass.
+const switchLetterWidth = (text: string, size: number, bold?: boolean) => estimateTextWidthMm(drawingCaps(text), size, bold);
+
 /** Reserve explicit offsets first, even when their devices come last in the chain.
  * Both picking and drawing consume these same model anchors. */
 function spaceSwitchLetters(model: ModelState, view: ViewElement, legs: CircuitGraphic[], shown: ReadonlyMap<string, PartInstance>, settings: ResolvedCircuitGraphics, scale: number, detail: DetailLevel, symbolScale: number): CircuitGraphic[] {
   if (!settings.switchLegLabels || legs.length === 0) return legs;
   const taken = new PartLabelIndex(scale, viewRotationDeg(siteOf(model), view));
-  const size = switchLetterSize(resolveTextStyle(model, "link_label")?.textSizeMm ?? LABEL_MM) * scale;
+  const style = resolveTextStyle(model, "link_label");
+  const size = switchLetterSize(style?.textSizeMm ?? LABEL_MM) * scale;
   // Page coordinates are y-up and the anchor is the text baseline.
   const box = (at: Vec2, width: number) => ({
     min: { x: at.x, y: at.y - size * 0.25 },
@@ -1585,7 +1590,7 @@ function spaceSwitchLetters(model: ModelState, view: ViewElement, legs: CircuitG
       const offsets = settings.hints[leg.hintKey ?? leg.key]?.memberLabelOffsets;
       for (const n of leg.numbers) {
         if ((offsets?.[n.memberId] !== undefined) !== pinned) continue;
-        const bounds = box(taken.page.to(n.at), n.text.length * size * 0.6);
+        const bounds = box(taken.page.to(n.at), switchLetterWidth(n.text, size, style?.bold));
         if (!pinned && taken.overlaps(bounds)) moved.add(n);
         else taken.add(bounds);
       }
@@ -1604,7 +1609,7 @@ function spaceSwitchLetters(model: ModelState, view: ViewElement, legs: CircuitG
     numbers: leg.numbers.map(n => {
       if (!moved.has(n)) return n;
       const at = taken.page.to(n.at);
-      const width = n.text.length * size * 0.6;
+      const width = switchLetterWidth(n.text, size, style?.bold);
       const dy = size * 1.5;
       for (const candidate of [{ x: at.x, y: at.y + dy }, { x: at.x, y: at.y - dy }, { x: at.x + width + size * 0.25, y: at.y }]) {
         const bounds = box(candidate, width);
@@ -2517,7 +2522,7 @@ function drawCircuitGraphicsInk(
       const sz = source.kind === "switch_leg" ? switchLabelSize : numberSize;
       for (const n of source.numbers) {
         const at = ctx.toPaper(n.at);
-        const w = n.text.length * sz * 0.6;
+        const w = source.kind === "switch_leg" ? switchLetterWidth(n.text, sz, textLook?.bold) : n.text.length * sz * 0.6;
         if (fits(at, w, "start", sz)) {
           ctx.prims.push({
             kind: "text",

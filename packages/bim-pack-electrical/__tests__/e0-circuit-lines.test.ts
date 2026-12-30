@@ -745,6 +745,18 @@ describe("lighting controls on a shared leg", () => {
       const dx = Math.abs(pinned.atPaper.x - auto.atPaper.x);
       const dy = Math.abs(pinned.atPaper.y - auto.atPaper.y);
       expect(dx >= first.size * 1.2 || dy >= first.size * 1.25).toBe(true);
+
+      // At 1.4 cap heights the anchors are distinct but the printed G2 still overlaps.
+      const delta = rotatePlanVector({ x: 1.4 * first.size * SCALE, y: 0 }, turn);
+      const near = { x: target.x + delta.x - lamp.x, y: target.y + delta.y - lamp.y };
+      const closeHints = { "switch:g2": { memberLabelOffsets: { left: near } } };
+      const close = { ...turned, props: { ...turned.props, circuitGraphics: { hints: closeHints } } };
+      const spaced = circuitSwitchLegLabelsOnPaper(m, close, shown, SCALE, toPaper);
+      const a = spaced.find(l => l.memberId === "left")!.atPaper;
+      const b = spaced.find(l => l.memberId === "z")!.atPaper;
+      expect(a.x).toBeCloseTo(toPaper(target).x + 1.4 * first.size);
+      expect(a.y).toBeCloseTo(toPaper(target).y);
+      expect(Math.abs(a.x - b.x) >= 1.7 * first.size || Math.abs(a.y - b.y) >= 1.25 * first.size).toBe(true);
     }
   });
 
