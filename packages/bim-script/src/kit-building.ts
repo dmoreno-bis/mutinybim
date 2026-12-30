@@ -7058,6 +7058,7 @@ export const equipment = {
     // A script can catch a refusal. Validate the whole zone before staging
     // the first change so a later override cannot leave an earlier switch reassigned.
     const edits: Command[] = [];
+    const canWritePackValues = hasSliceFeature(ctx, ELEMENT_TYPES_FEATURE) && hasSliceFeature(ctx, PARTS_PACK_VALUES_FEATURE);
     const planControlValues = (partId: string, candidate: Record<string, string | number | boolean>): void => {
       const split = onWorkingIfAny(ctx, (m) => {
         const part = m.elements[partId];
@@ -7074,21 +7075,17 @@ export const equipment = {
           // Plan and schedule readers prefer a saved pack override. Keep an
           // existing override in sync without creating one on every family.
           const packKey = PACK_CONTROL_KEYS[k];
-          if (packKey && (!familyKey || (part.values[packKey] !== undefined && part.values[packKey] !== v))) {
-            pack[packKey] = v;
+          if (!packKey) continue;
+          const changesOverride = part.values[packKey] !== undefined && part.values[packKey] !== v;
+          if (changesOverride && !canWritePackValues) {
+            throw new ScriptRunError(`equipment.controlZone cannot update the saved control override on "${partId}". Reconnect to a server that supports part pack values.`);
           }
+          if (!familyKey || changesOverride) pack[packKey] = v;
         }
         return { instance, pack };
       }) ?? { instance: candidate, pack: {} as Record<string, string | number | boolean> };
       if (Object.keys(split.instance).length === 0 && Object.keys(split.pack).length === 0) {
         throw new ScriptRunError(`equipment.controlZone could not write control parameters to "${partId}".`);
-      }
-      const canWritePackValues = hasSliceFeature(ctx, ELEMENT_TYPES_FEATURE) && hasSliceFeature(ctx, PARTS_PACK_VALUES_FEATURE);
-      if (!canWritePackValues && Object.keys(split.instance).some(k => {
-        const key = PACK_CONTROL_KEYS[k];
-        return key !== undefined && split.pack[key] !== undefined;
-      })) {
-        throw new ScriptRunError(`equipment.controlZone cannot update the saved control override on "${partId}". Reconnect to a server that supports part pack values.`);
       }
       if (Object.keys(split.instance).length > 0) edits.push({ type: "set_parameters", id: partId, scope: "instance", values: split.instance });
       const needsPackForSwitchLeg = split.instance.switch_leg === undefined && split.pack["electrical.switch_leg"] !== undefined;
