@@ -93,6 +93,32 @@ export { ASCE7_22_ELF_EQ, SEISMIC_BASE_SHEAR_CALC, SEISMIC_BASE_SHEAR_CALC_ID, S
 export { SEISMIC_BASE_SHEAR_REFERENCES } from "./seismic-elf-references";
 export { SEISMIC_BASE_SHEAR_NUMBER_KEYS, SEISMIC_BASE_SHEAR_SHEET, SEISMIC_BASE_SHEAR_SHEET_ID, SEISMIC_BASE_SHEAR_SOURCED_KEYS, seismicBaseShearInputsFromOptions, seismicBaseShearSheetSpec } from "./seismic-elf-sheet";
 export {
+  ASCE7_22_VERTICAL_EQ,
+  SEISMIC_VERTICAL_DISTRIBUTION_CALC,
+  SEISMIC_VERTICAL_DISTRIBUTION_CALC_ID,
+  SEISMIC_VERTICAL_DISTRIBUTION_CALC_VERSION,
+  SEISMIC_VERTICAL_DISTRIBUTION_EXAMPLE,
+  SEISMIC_VERTICAL_INPUTS_NOTE,
+  runSeismicVerticalDistribution,
+  seismicStoryLevelSchema,
+  seismicVerticalDistribution,
+  seismicVerticalDistributionInputSchema,
+  verticalDistributionExponent,
+  type DiaphragmForceGoverns,
+  type SeismicStoryResult,
+  type SeismicVerticalDistributionInput,
+  type SeismicVerticalDistributionResult,
+} from "./seismic-vertical";
+export { SEISMIC_VERTICAL_DISTRIBUTION_REFERENCES } from "./seismic-vertical-references";
+export {
+  SEISMIC_VERTICAL_DISTRIBUTION_SHEET,
+  SEISMIC_VERTICAL_DISTRIBUTION_SHEET_ID,
+  SEISMIC_VERTICAL_SOURCED_KEYS,
+  seismicVerticalDistributionInputsFromOptions,
+  seismicVerticalDistributionSheetOptions,
+  seismicVerticalDistributionSheetSpec,
+} from "./seismic-vertical-sheet";
+export {
   GEO_BEARING_CAPACITY_CALC,
   GEO_BEARING_CAPACITY_CALC_ID,
   GEO_BEARING_CAPACITY_CALC_VERSION,
