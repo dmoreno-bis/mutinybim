@@ -9,7 +9,6 @@ import {
 import { building, type PlanPoint } from "./kit-building";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { onWorking } from "./working";
-import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 export type {
   AuthoredForce,
   AuthoredLength,
