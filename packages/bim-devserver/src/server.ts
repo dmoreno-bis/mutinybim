@@ -82,7 +82,7 @@ const localSiteContextHandler = createLocalSiteContextHandler();
 let refreshAllSchedulePolicies: () => void = () => {};
 let activeServedModelIds: () => readonly string[] = () => [];
 const localPolicyStore = createLocalPolicyStore(LOCAL_LIBRARY_DIR, {
-  defaultProjectForModel: (modelId) => modelId,
+  defaultProjectForModel: (modelId) => parseBranchModelId(modelId)?.baseModelId ?? modelId,
   onPolicyChange: () => refreshAllSchedulePolicies(),
   activeModelIds: () => activeServedModelIds(),
 });
@@ -162,7 +162,7 @@ const localMerges = process.env.BIM_DEV_AUTHORITY_URL ? null : new LocalMerges(s
 let meshFiles: import("./mesh-files").LocalMeshFiles | null = null;
 const ownFigures = process.env.MUTINYBIM_FIGURES_DIR ? figureFolder(process.env.MUTINYBIM_FIGURES_DIR) : null;
 const figures = await figuresFrom(ownFigures, withPeople(ownFigures ?? undefined));
-const models = await InMemoryBranchHost.start(startingModel, { schedules: kernelScheduleEvaluator({ policyFor: (model) => localPolicyStore.policyFor(model.modelId, model.modelId) }) }, localMerges, {
+const models = await InMemoryBranchHost.start(startingModel, { schedules: kernelScheduleEvaluator({ policyFor: (model) => localPolicyStore.policyFor(null, model.modelId) }) }, localMerges, {
   ...(modelSetupGate ? { modelSetupGate } : {}),
   // Somebody placed by name brings a file, kept with this computer's other mesh files.
   bringFiles: eachInTurn((modelId, digests) => figures.bring(digests, async (files) => {

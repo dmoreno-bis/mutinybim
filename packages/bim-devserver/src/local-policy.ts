@@ -13,12 +13,14 @@
  * schedules, Coordination, and scripts always evaluate against the same
  * project-isolated policy snapshot.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import {
   bindModelPolicy,
   createPolicyContext,
+  createUnavailablePolicyContext,
   designLimitSchema,
   lookupTableSchema,
   type DesignLimit,
@@ -72,9 +74,11 @@ const policyStoreFileSchema = z
 
 type PolicyStoreFile = z.infer<typeof policyStoreFileSchema>;
 
+const validScope = (s: string) => s === "firm" || (s.startsWith("project:") && s.slice(8).trim().length > 0);
+
 const putBodySchema = z
   .object({
-    scope: z.string().min(1).refine((s) => s === "firm" || (s.startsWith("project:") && s.length > "project:".length), {
+    scope: z.string().min(1).refine(validScope, {
       message: 'scope must be "firm" or "project:<id>"',
     }),
     lookupTables: z.array(lookupTableSchema).optional(),
@@ -112,27 +116,43 @@ export function createLocalPolicyStore(
 ): LocalPolicyStore {
   const filePath = path.join(libraryDir, "policy.json");
 
-  function load(): PolicyStoreFile {
-    if (!existsSync(filePath)) return { version: 1, scopes: {} };
+  function load(): PolicyStoreFile | null {
     try {
-      const parsed = policyStoreFileSchema.safeParse(JSON.parse(readFileSync(filePath, "utf8")));
-      return parsed.success ? parsed.data : { version: 1, scopes: {} };
-    } catch {
-      return { version: 1, scopes: {} };
+      return policyStoreFileSchema.parse(JSON.parse(readFileSync(filePath, "utf8")));
+    } catch (error) {
+      // Only a new library is empty. A damaged library cannot supply defaults.
+      if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return { version: 1, scopes: {} };
+      return null;
     }
   }
 
-  let data: PolicyStoreFile = load();
+  let data = load();
 
-  function save(): void {
-    mkdirSync(libraryDir, { recursive: true });
-    writeFileSync(filePath, JSON.stringify(data, null, 2));
+  function save(next: PolicyStoreFile, res: ServerResponse): boolean {
+    const temp = filePath + "." + randomUUID() + ".tmp";
+    try {
+      mkdirSync(libraryDir, { recursive: true });
+      writeFileSync(temp, JSON.stringify(next, null, 2), { flag: "wx", mode: 0o600 });
+      renameSync(temp, filePath);
+    } catch {
+      try { rmSync(temp, { force: true }); } catch { /* The library may be read-only. */ }
+      sendJson(res, 503, { error: "Could not save the policy. The previous settings still apply." });
+      return false;
+    }
+    data = next;
+    syncBindings();
+    return true;
   }
 
   function policyFor(projectId: string | null | undefined, modelId?: string | null): PolicyContext {
     const resolvedProject = projectId ?? (modelId ? hooks.defaultProjectForModel?.(modelId) ?? null : null);
-    const firm = data.scopes.firm ?? emptyScope();
     const projectScope = resolvedProject ? `project:${resolvedProject}` : null;
+    if (!data) return createUnavailablePolicyContext({
+      scopeKey: projectScope ?? (modelId ? `model:${modelId}` : "firm"),
+      projectId: resolvedProject, modelId: modelId ?? null,
+      reason: "The local policy file could not be read. Repair it and restart the server.",
+    });
+    const firm = data.scopes.firm ?? emptyScope();
     const project = projectScope ? (data.scopes[projectScope] ?? emptyScope()) : emptyScope();
 
     const invalidLookupTables: PolicyInvalidLookupTable[] = [
@@ -172,7 +192,7 @@ export function createLocalPolicyStore(
   }
 
   function scopeItems(scope: string, type: "lookup_table" | "design_limit"): readonly Record<string, unknown>[] {
-    const rec = data.scopes[scope];
+    const rec = validScope(scope) ? data?.scopes[scope] : undefined;
     if (!rec) return [];
     if (type === "lookup_table") {
       const valid = rec.lookupTables.map((table) => ({ id: table.id, name: table.name, revision: 1, deprecated: false, table }));
@@ -193,6 +213,14 @@ export function createLocalPolicyStore(
   async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
     if (url.pathname !== LOCAL_POLICY_ROUTE) return false;
     const method = req.method ?? "GET";
+    if (!data) {
+      sendJson(res, 503, { error: "The local policy file could not be read. Repair it and restart the server." });
+      return true;
+    }
+    if (method !== "GET" && req.headers.origin && req.headers.origin !== url.origin) {
+      sendJson(res, 403, { error: "Update policy from the local editor." });
+      return true;
+    }
 
     if (method === "GET") {
       const scopeParam = url.searchParams.get("scope");
@@ -254,9 +282,7 @@ export function createLocalPolicyStore(
               ? { codeOfRecord: prev.codeOfRecord }
               : {}),
       };
-      data = { version: 1, scopes: { ...data.scopes, [input.scope]: next } };
-      save();
-      syncBindings();
+      if (!save({ version: 1, scopes: { ...data.scopes, [input.scope]: next } }, res)) return true;
       const projectId = input.scope.startsWith("project:") ? input.scope.slice("project:".length) : null;
       sendJson(res, 200, { ok: true, scope: input.scope, policy: policyFor(projectId) });
       return true;
@@ -264,15 +290,13 @@ export function createLocalPolicyStore(
 
     if (method === "DELETE") {
       const scope = url.searchParams.get("scope");
-      if (!scope) {
-        data = { version: 1, scopes: {} };
-      } else {
-        const nextScopes = { ...data.scopes };
-        delete nextScopes[scope];
-        data = { version: 1, scopes: nextScopes };
+      if (!scope || !validScope(scope)) {
+        sendJson(res, 400, { error: "Choose the firm or project policy to remove." });
+        return true;
       }
-      save();
-      syncBindings();
+      const scopes = { ...data.scopes };
+      delete scopes[scope];
+      if (!save({ version: 1, scopes }, res)) return true;
       sendJson(res, 200, { ok: true });
       return true;
     }

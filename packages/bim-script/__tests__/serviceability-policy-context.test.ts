@@ -353,10 +353,11 @@ describe("Structural serviceability via shared PolicyContext across Inspector, S
         const svc = structural.serviceability(ctx, { beamId: BEAM_B2 });
         const sched = documents.scheduleRows(ctx, "view-svc-sched");
         const report = checks.clashReport(ctx, { onlyRules: [BEAM_SERVICEABILITY_RULE_ID] });
+        if (!report.findings) throw new Error("Expected detailed serviceability findings");
         ctx.report("all", {
           svcStatus: svc.beams[0]?.status,
           schedStatus: sched.rows.find((r) => r.element === BEAM_B2)?.cells.status,
-          lintCount: (report.findings ?? []).filter((f) => f.elementIds.includes(BEAM_B2)).length,
+          lintCount: report.findings.filter((f) => f.elementIds.includes(BEAM_B2)).length,
         });
       },
     });
