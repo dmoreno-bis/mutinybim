@@ -2003,7 +2003,10 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
             y: edge === 'bottom' ? start.height ?? start.contentHeight : 0,
           })
           const axis = (edge === 'bottom') === (start.rotation % 180 === 0) ? 'y' : 'x'
-          const snap = snapSheetAxis(grid, axis, [grip[axis]], delta[axis], snapReach)
+          // A drag along the edge can cross the drag threshold without
+          // changing size. Don't let a nearby guide introduce that change.
+          const snap = Math.abs(delta[axis]) < NOTE_EPS_MM ? null
+            : snapSheetAxis(grid, axis, [grip[axis]], delta[axis], snapReach)
           if (snap !== null) {
             delta[axis] = snap
             exact = true

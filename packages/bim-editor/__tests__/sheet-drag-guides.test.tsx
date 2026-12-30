@@ -93,6 +93,18 @@ test('tangential motion with Alt does not quantize an existing clear margin', ()
   expect(sheet(true, 104.725)('note-grip-left', 0, true, 6)).not.toHaveBeenCalled()
 })
 
+test('motion along an edge does not snap a nearby unsnapped width', () => {
+  const drag = sheet(true, 104.7)
+  expect(drag('note-grip-right', 0, false, 6)).not.toHaveBeenCalled()
+  expect(drag.saved().width).toBe(104.7)
+})
+
+test('motion along a rotated grip leaves its slightly off-guide width unchanged', () => {
+  const drag = sheet(true, 41.7, { rotation: 90 })
+  expect(drag('note-grip-right', 6)).not.toHaveBeenCalled()
+  expect(drag.saved().width).toBe(41.7)
+})
+
 test('no vertical travel leaves automatic note height alone', () => {
   expect(sheet()('note-grip-bottom', 0)).not.toHaveBeenCalled()
 })
