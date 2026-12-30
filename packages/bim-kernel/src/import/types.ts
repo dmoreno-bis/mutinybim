@@ -512,7 +512,7 @@ export interface ImportProduct {
     readonly conflictingNominalDiameters?: boolean;
     /** A shared outside diameter cannot distinguish conflicting material names. */
     readonly conflictingMaterialLabels?: boolean;
-    /** Lifted / pressurized segment on a gravity drainage system (`flow.pumped: true`). */
+    /** Lifted / pressurized segment on a gravity system (`flow.pumped: true`). */
     readonly pumped?: boolean;
   };
   /**
