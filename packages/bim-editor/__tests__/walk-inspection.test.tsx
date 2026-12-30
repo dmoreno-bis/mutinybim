@@ -64,6 +64,19 @@ test('offset picks show height and horizontal span separately from 3D length, on
   expect(viewer.captureWalkPhoto).toHaveBeenLastCalledWith(undefined)
 })
 
+test('a replacement viewer cannot reuse the previous model’s measurements or photo labels', async () => {
+  const { viewer, rerender } = setup()
+  viewer.walkMeasurePoint.mockReturnValueOnce(start).mockReturnValueOnce(end)
+  key('Digit5')
+  key('Digit5')
+  expect(screen.getByRole('status')).toBeInTheDocument()
+  const next = { ...viewer, captureWalkPhoto: jest.fn(async () => png) }
+  rerender(<WalkInspection viewer={next} units="metric" />)
+  expect(screen.queryByRole('status')).toBeNull()
+  await act(async () => { key('Digit4') })
+  expect(next.captureWalkPhoto).toHaveBeenCalledWith(undefined)
+})
+
 test('a miss and a repeated point keep the first pick, cancel clears it, and shortcut handling ends with Walk', () => {
   const { viewer, unmount } = setup()
   viewer.walkMeasurePoint.mockReturnValueOnce(start).mockReturnValueOnce(null).mockReturnValueOnce(start)

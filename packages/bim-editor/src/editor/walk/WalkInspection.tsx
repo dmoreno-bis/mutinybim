@@ -15,7 +15,7 @@ import { typingInField } from '../input/typing-in-field'
 import { useWalkControlsHidden } from '../walk-controls-hidden'
 
 type Viewer = Pick<ModelViewer3D, 'walkMeasurePoint' | 'canvasPointOf' | 'onWalkFrame' | 'captureWalkPhoto'>
-type Span = { start: Point3; end?: Point3 }
+type Span = { viewer: Viewer; start: Point3; end?: Point3 }
 type Pixel = { x: number; y: number }
 
 /** Use the same projection and annotation for the live frame and the PNG. */
@@ -61,7 +61,9 @@ function drawLength(ctx: CanvasRenderingContext2D, start: Pixel | null, end: Pix
 /** The first press fixes the start in model space. The walker can move before picking the end. */
 export function WalkInspection({ viewer, units }: { viewer: Viewer; units: UnitSystem }) {
   const hidden = useWalkControlsHidden()
-  const [span, setSpan] = useState<Span | null>(null)
+  const [picked, setSpan] = useState<Span | null>(null)
+  // A replacement model can have the same view id but a different coordinate frame.
+  const span = picked?.viewer === viewer ? picked : null
   const [saving, setSaving] = useState(false)
   const canvas = useRef<HTMLCanvasElement>(null)
   const reading = span?.end && measurePoints(span.start, span.end)
@@ -114,7 +116,7 @@ export function WalkInspection({ viewer, units }: { viewer: Viewer; units: UnitS
     const point = viewer.walkMeasurePoint()
     if (!point) return toast('Aim at a model surface and try again.')
     if (span && walkDistanceMm(span.start, point) < 0.001) return toast('Aim at a different point to finish measuring.')
-    setSpan(span ? { start: span.start, end: point } : { start: point })
+    setSpan(span ? { ...span, end: point } : { viewer, start: point })
   }, [span, viewer])
 
   const photo = useCallback(async () => {
