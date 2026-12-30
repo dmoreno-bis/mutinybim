@@ -18,3 +18,4 @@ export * from "./received";
 export * from "./ordered-variant-prefix";
 export * from "./compare-to-base";
 export * from "./saved-stage-at";
+export * from "./coordination-store";

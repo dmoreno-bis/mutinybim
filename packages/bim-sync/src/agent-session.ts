@@ -260,6 +260,11 @@ export class AgentSession {
     return this.client.mergeIntoAvailable();
   }
 
+  /** #2793: the server serves cross-branch coordination (`branches:coordination`). */
+  coordinationAvailable(): boolean {
+    return this.client.coordinationAvailable();
+  }
+
   /** Main can restore a closed proposal under its original id. */
   branchReopenAvailable(): boolean {
     return this.client.branchReopenAvailable();
