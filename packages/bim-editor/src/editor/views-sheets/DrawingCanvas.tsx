@@ -692,6 +692,10 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
   const snapReach = SNAP_REACH_MM / Math.max(zoom, 0.25)
   const snapTravel = (box: Rect, from: Vec2, to: Vec2): Vec2 => {
     const delta = snapSheetDelta(grid, box, { x: to.x - from.x, y: to.y - from.y }, snapReach)
+    // When sliding straight along the page, a nearby guide must not
+    // pull the stationary axis sideways. A drop has no travel and snaps both.
+    if (from.x === to.x && from.y !== to.y) return { x: from.x, y: from.y + delta.y }
+    if (from.y === to.y && from.x !== to.x) return { x: from.x + delta.x, y: from.y }
     return { x: from.x + delta.x, y: from.y + delta.y }
   }
   const noteCorner = (point: Vec2, altKey: boolean): Vec2 => {

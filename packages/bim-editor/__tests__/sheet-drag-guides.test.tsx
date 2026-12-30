@@ -6,10 +6,10 @@ import { TooltipProvider } from '../src/ui/tooltip'
 
 jest.mock('../src/editor/views-sheets/notes/note-fonts', () => ({ useNoteFonts: () => 'fallback' }))
 
-function sheet(showAlignmentGuides = true, noteWidth = 40) {
+function sheet(showAlignmentGuides = true, noteWidth = 40, lineX = 100) {
   const m = twoLevels('guide-drag')
   m.ok({ type: 'create_sheet', sheetId: 's', number: 'A-1', name: 'Notes', showAlignmentGuides })
-  m.ok({ type: 'add_drawing_item', itemId: 'line', ownerId: 's', shape: 'line', points: [{ x: 100, y: 50 }, { x: 100, y: 100 }] })
+  m.ok({ type: 'add_drawing_item', itemId: 'line', ownerId: 's', shape: 'line', points: [{ x: lineX, y: 50 }, { x: lineX, y: 100 }] })
   m.ok({ type: 'create_text_note', itemId: 'n', ownerId: 's', at: { x: 100, y: 120 }, width: noteWidth, textSize: 2.5, paragraphs: [{ runs: [{ text: 'Lobby' }] }] })
   const submit = jest.fn(() => null)
   global.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
@@ -34,6 +34,12 @@ function sheet(showAlignmentGuides = true, noteWidth = 40) {
     return submit
   }
 }
+
+test('straight sheet drags keep the stationary coordinate even beside a guide', () => {
+  // Move a vertical line next to the margin, then slide it up the sheet.
+  const submit = sheet(true, 40, 26)('drawn-line', 0, false, 13)
+  expect(submit).toHaveBeenCalledWith(expect.objectContaining({ points: [{ x: 26, y: 63 }, { x: 26, y: 113 }] }), expect.anything())
+})
 
 test('a vertical line lands on the ARCH D margin even when its hit area extends past it', () => {
   const submit = sheet()('drawn-line', -74)
