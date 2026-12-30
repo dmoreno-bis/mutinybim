@@ -132,6 +132,8 @@ export type { ConstructabilityCategory, ConstructabilityFinding, Constructabilit
 
 import { checkOperations, listOperations, removeOperation, saveOperation, type CheckOperationsSpec, type SaveOperationSpec, type SavedOperationEntry, type SavedOperationSummary, type SavedOperationsReport } from "./kit-saved-operations";
 export type { CheckOperationsSpec, SaveOperationDestinationSpec, SaveOperationPayloadSpec, SaveOperationSpec, SaveOperationStepSpec, SavedOperationEntry, SavedOperationSummary, SavedOperationsReport } from "./kit-saved-operations";
+import { changeImpact, ontologyGraph, ontologySchema, type ChangeImpactSpec, type OntologyGraphSpec } from "./kit-ontology";
+export type { ChangeImpactSpec, OntologyGraphSpec } from "./kit-ontology";
 
 export type { GutterCoverage, GutterCoverageSpec };
 export type { OpenSpaceBoundariesSpec, OpenSpaceBoundary, OpenSpaceBoundariesResult };
@@ -2488,5 +2490,17 @@ export const checks = {
    */
   checkOperations(ctx: ScriptContext, spec: CheckOperationsSpec = {}): SavedOperationsReport {
     return checkOperations(ctx, spec);
+  },
+  /** Return the versioned engineering ontology schema table (`mutinybim.ontology/1`): node types, 15 directed predicates, named derivation rules, and Brick / Google Digital Buildings / W3C PROV-O mappings. */
+  ontologySchema() {
+    return ontologySchema();
+  },
+  /** Run a bounded, read-only engineering ontology graph query over the working model, returning portable `mutinybim.ontology-graph/1` JSON with nodes, recorded/derived edges, traversal paths, evidence references, coverage, and truncation metadata. */
+  ontologyGraph(ctx: ScriptContext, spec: OntologyGraphSpec = {}) {
+    return ontologyGraph(ctx, spec);
+  },
+  /** Run a bounded, read-only change-impact query from one or more target element IDs or portable aliases (`ifc:*`, `linked:*`, `external:*`), returning affected runs, openings, equipment, systems, zones, spaces, candidate requirements, questions, decisions, sheets, provenance chain, and missing links in portable `mutinybim.ontology-graph/1` JSON. */
+  changeImpact(ctx: ScriptContext, spec: ChangeImpactSpec) {
+    return changeImpact(ctx, spec);
   },
 };
