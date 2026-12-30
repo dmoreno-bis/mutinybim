@@ -93,9 +93,9 @@ export type { SteerSlewInput } from "@permitzip/bim-moves";
 import { routedTension } from "./kit-routed-tension";
 export type { RoutedTensionFixture } from "@permitzip/bim-moves";
 export type { VehicleSteerInput } from "./kit-move";
-import { blindShade, articulatedYard, heldTrack, loadedHandover, drivenMotion, move, timedVehiclePair, uses, scissorLift, momentBalance, vehicleSteer } from "./kit-move";
-export type { FlexPaveInput, ArticulatedYardCheck, HeldTrackCheck, LoadedHandoverCheck, DeclaredGraphCheck } from "./kit-move";
-export type { FlexPaveCheck, ArticulatedYardInput, LoadHandoverInput, HeldTrackInput, TierCheck, TierFixture, ScissorLiftInput, ScissorLiftSectionRect, MomentBalanceInput, VehicleSteerWitnessCheck } from "@permitzip/bim-moves";
+import { blindShade, articulatedYard, heldTrack, loadedHandover, drivenMotion, move, safetyZonesCheck, timedVehiclePair, uses, scissorLift, momentBalance, vehicleSteer } from "./kit-move";
+export type { FlexPaveInput, ArticulatedYardCheck, HeldTrackCheck, LoadedHandoverCheck, DeclaredGraphCheck, PathMotionSpec, SafetyZoneCheckSpec, SafetyZoneMotionSpec, SafetyZoneWhenSpec, StandingMotionSpec } from "./kit-move";
+export type { FlexPaveCheck, ArticulatedYardInput, LoadHandoverInput, HeldTrackInput, SafetyZoneBreach, SafetyZoneCheckAnswer, SafetyZonePermitted, SafetyZoneWitness, TierCheck, TierFixture, ScissorLiftInput, ScissorLiftSectionRect, MomentBalanceInput, VehicleSteerWitnessCheck } from "@permitzip/bim-moves";
 import { trailerHitch, type TrailerHitchCheck } from "./kit-trailer-hitch";
 export type { TrailerHitchCheck };
 export type { TrailerHitchInput } from "@permitzip/bim-moves";
@@ -134,6 +134,10 @@ import { checkOperations, listOperations, removeOperation, saveOperation, type C
 export type { CheckOperationsSpec, SaveOperationDestinationSpec, SaveOperationPayloadSpec, SaveOperationSpec, SaveOperationStepSpec, SavedOperationEntry, SavedOperationSummary, SavedOperationsReport } from "./kit-saved-operations";
 import { changeImpact, ontologyGraph, ontologySchema, type ChangeImpactSpec, type OntologyGraphSpec } from "./kit-ontology";
 export type { ChangeImpactSpec, OntologyGraphSpec } from "./kit-ontology";
+import { evaluateScriptFeasibility, type FeasibilitySpec } from "./kit-feasibility";
+export type { FeasibilitySpec } from "./kit-feasibility";
+import type { CrossTradeFeasibilityReport } from "@permitzip/bim-lint";
+export type { CrossTradeFeasibilityReport } from "@permitzip/bim-lint";
 
 export type { GutterCoverage, GutterCoverageSpec };
 export type { OpenSpaceBoundariesSpec, OpenSpaceBoundary, OpenSpaceBoundariesResult };
@@ -1926,6 +1930,8 @@ export const checks = {
   drivenMotion,
   trailerHitch,
   move,
+  /** Check a move (slide, turn/slew, steered vehicle, path) or standing position against live operational site-safety zones. */
+  safetyZones: safetyZonesCheck,
   /** Ask about an unmarked split only when all saved dividers and floor cuts are visible. */
   openSpaceBoundaries(ctx: ScriptContext, spec: OpenSpaceBoundariesSpec): OpenSpaceBoundariesResult {
     assertKnownOptions(spec, OPEN_SPACE_BOUNDARY_OPTIONS, "checks.openSpaceBoundaries");
@@ -2513,5 +2519,16 @@ export const checks = {
   /** Run a bounded, read-only change-impact query from one or more target element IDs or portable aliases (`ifc:*`, `linked:*`, `external:*`), returning affected runs, openings, equipment, systems, zones, spaces, candidate requirements, questions, decisions, sheets, provenance chain, and missing links in portable `mutinybim.ontology-graph/1` JSON. */
   changeImpact(ctx: ScriptContext, spec: ChangeImpactSpec) {
     return changeImpact(ctx, spec);
+  },
+  /**
+   * Evaluate inherited edit locks (direct and indirect writes to protected
+   * instances) and cross-trade checkpoint feasibility (clearances, solid
+   * clashes, open-end connectivity, baseline finding identity, authorized
+   * exceptions, and explicit `unknown` evidence for missing links or partial
+   * slices). Compares the script's current working model against its unedited
+   * input snapshot.
+   */
+  feasibility(ctx: ScriptContext, spec: FeasibilitySpec): CrossTradeFeasibilityReport {
+    return evaluateScriptFeasibility(ctx, spec);
   },
 };
