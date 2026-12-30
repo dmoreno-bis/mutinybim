@@ -242,7 +242,7 @@ export function lightingControlsDiagramGraph(elements: Elements, hints: DiagramH
       children: [],
     };
     // A tree has one parent. Keep a shared zone once and name its actual feeds.
-    const panelId = z.feeds.length === 1 ? z.feeds[0].id : undefined;
+    const panelId = z.feeds.length === 1 ? z.feeds[0]?.id : undefined;
     if (!panelId) standalone.push(node);
     else {
       const children = byPanel.get(panelId) ?? [];
