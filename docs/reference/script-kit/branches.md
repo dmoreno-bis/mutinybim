@@ -543,7 +543,7 @@ export default defineScript({
   reads: {},
   parameters: {},
   run(ctx) {
-    branches.setCoordinationPolicy(ctx, { assignments: "auto", dependencies: "auto", questionProposals: "auto", allowInferredNotices: true });
+    branches.setCoordinationPolicy(ctx, { assignments: "auto", dependencies: "require_approval", questionProposals: "auto", allowInferredNotices: true });
     ctx.label("Configure cross-branch coordination permissions");
   },
 });
@@ -694,6 +694,8 @@ export default defineScript({
     const state = branches.coordination(ctx, { unreadOnly: true });
     if (state && state.latestSeq > state.cursorSeq) {
       branches.acknowledgeNotices(ctx, { upToSeq: state.latestSeq });
+    } else {
+      ctx.report("Coordination", "No unread notices.");
     }
   },
 });
