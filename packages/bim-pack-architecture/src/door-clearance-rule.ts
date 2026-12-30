@@ -679,7 +679,9 @@ function wallHits(ctx: RuleContext, wall: Wall): DoorHit[] {
  * controls and hardware on the ordinary landing and swing checks. A support can be a generic
  * part whose posts reach the floor outside the opening while a rail crosses the opening. */
 function equipmentInPath(ctx: RuleContext, el: BimElement, bottom: number, top: number, floor: number): boolean {
-  if (el.kind !== "part" || el.host) return false;
+  // Naming the floor beneath a rack does not move it out of the approach.
+  // Both our slab and a linked floor or roof supply a standing surface.
+  if (el.kind !== "part" || (el.host && el.host.kind !== "slab" && el.host.kind !== "linked")) return false;
   const type = ctx.model.elements[el.typeId];
   if (type?.kind !== "part_type") return false;
   const { category, hosting } = type.definition;

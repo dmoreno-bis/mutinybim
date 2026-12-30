@@ -365,6 +365,14 @@ describe("door clearance: MEP and components in a door's swing or landing", () =
         expect(on(limited, front)).toEqual([]);
         expect(on(limited, frame)).toEqual([]);
         expect(on(checks.doorClearance(ctx, { landingDepth: units.in(66) }), front)[0]?.rule).toBe(EXT);
+
+        // The rack stays put when its support is specified, including on a linked floor.
+        const slab = building.floor(ctx, { level, points: [at(190, 50), at(340, 50), at(340, 80), at(190, 80)], thickness: units.in(6) });
+        const expected = on(checks.doorClearance(ctx), frame);
+        ctx.edit({ type: "set_part_host", ids: [frame], host: { kind: "slab", elementId: slab } });
+        expect(on(checks.doorClearance(ctx), frame)).toEqual(expected);
+        ctx.edit({ type: "set_part_host", ids: [frame], host: { kind: "linked", referenceId: "ref", surface: "slab", name: "Floor", topMm: 0 } });
+        expect(on(checks.doorClearance(ctx), frame)).toEqual(expected);
       },
     });
     const slice = modelSliceSchema.parse(sliceModel(baseModel(), READS, [], SERVER_FEATURES));
