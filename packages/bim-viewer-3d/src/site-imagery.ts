@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as THREE from "three";
 import {
-  areaConvexPieces, clipConvexHalfPlane, elementKindTable, isLiveElement,
-  querySurfaceElevation, recordsOfKinds, signedPolygonArea, siteImageryCorners,
+  areaConvexPieces, clipConvexHalfPlane, elementKindTable,
+  querySurfaceElevations, terrainRecords, signedPolygonArea, siteImageryCorners,
   type ModelState, type PhaseStanding, type SiteImageryDrape, type Vec2,
 } from "@permitzip/bim-kernel";
 import { kernelToScene } from "./coords";
@@ -32,61 +32,62 @@ export function drapedImagery(model: ModelState, drape: SiteImageryDrape, nx: nu
     }
   };
 
-  // Use the civil pack's drawn faces, including any holes. A bounding box,
+  // Use the registered provider's drawn faces, including any holes. A bounding box,
   // or the elevations at the grid corners, cannot describe that footprint.
   const masks = new Map<number, Vec2[][]>();
   const drawn = new Set<string>();
-  const kind = "civil.grading_surface";
-  const surfaces = recordsOfKinds(model.elements, [kind]).filter(isLiveElement);
-  const solid = elementKindTable().row(kind)?.solid;
-  if (solid && surfaces.some(s => "role" in s && s.role === "existing")) {
-    for (const surface of surfaces) {
-      if (!("role" in surface) || surface.role !== "proposed" || standing?.of(surface) === "absent") continue;
-      const mesh = solid(surface, { elements: model.elements, floorMm: 0, standing });
-      if (mesh?.form !== "mesh") continue;
-      const point = (i: number) => {
-        const id = mesh.indices[i];
-        if (id === undefined) return null;
-        const east = mesh.positionsMm[id * 3], north = mesh.positionsMm[id * 3 + 1], z = mesh.positionsMm[id * 3 + 2];
-        if (east === undefined || north === undefined || z === undefined) return null;
-        const x = east - bl.x, y = north - bl.y;
-        return { x: x * ux + y * uy, y: x * vx + y * vy, z };
-      };
-      for (let i = 0; i < mesh.indices.length; i += 3) {
-        const a = point(i), b = point(i + 1), c = point(i + 2);
-        if (!a || !b || !c) continue;
-        const x0 = Math.max(0, Math.floor(Math.min(a.x, b.x, c.x) / dx));
-        const y0 = Math.max(0, Math.floor(Math.min(a.y, b.y, c.y) / dy));
-        const x1 = Math.min(nx, Math.ceil(Math.max(a.x, b.x, c.x) / dx));
-        const y1 = Math.min(ny, Math.ceil(Math.max(a.y, b.y, c.y) / dy));
-        if (x0 >= x1 || y0 >= y1) continue;
-        const area = signedPolygonArea([a, b, c]);
-        let ring = clipConvexHalfPlane([a, b, c], p => p.x);
-        ring = clipConvexHalfPlane(ring, p => p.y);
-        ring = clipConvexHalfPlane(ring, p => width - p.x);
-        ring = clipConvexHalfPlane(ring, p => height - p.y);
-        if (area <= 0 || signedPolygonArea(ring) <= 0) continue;
-        // The two sub-areas give the weights on this sloping triangle.
-        face(ring, p => a.z + ((b.z - a.z) * signedPolygonArea([a, p, c]) + (c.z - a.z) * signedPolygonArea([a, b, p])) / area);
-        drawn.add(surface.id);
-        for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
-          const key = y * nx + x;
-          const cell = masks.get(key);
-          if (cell) cell.push(ring);
-          else masks.set(key, [ring]);
-        }
+  const table = elementKindTable();
+  for (const surface of terrainRecords(model.elements)) {
+    if (!("role" in surface) || surface.role !== "proposed" || standing?.of(surface) === "absent") continue;
+    const mesh = table.row(surface.kind)?.solid?.(surface, { elements: model.elements, floorMm: 0, standing });
+    if (mesh?.form !== "mesh") continue;
+    const point = (i: number) => {
+      const id = mesh.indices[i];
+      if (id === undefined) return null;
+      const east = mesh.positionsMm[id * 3], north = mesh.positionsMm[id * 3 + 1], z = mesh.positionsMm[id * 3 + 2];
+      if (east === undefined || north === undefined || z === undefined) return null;
+      const x = east - bl.x, y = north - bl.y;
+      return { x: x * ux + y * uy, y: x * vx + y * vy, z };
+    };
+    for (let i = 0; i < mesh.indices.length; i += 3) {
+      const a = point(i), b = point(i + 1), c = point(i + 2);
+      if (!a || !b || !c) continue;
+      const x0 = Math.max(0, Math.floor(Math.min(a.x, b.x, c.x) / dx));
+      const y0 = Math.max(0, Math.floor(Math.min(a.y, b.y, c.y) / dy));
+      const x1 = Math.min(nx, Math.ceil(Math.max(a.x, b.x, c.x) / dx));
+      const y1 = Math.min(ny, Math.ceil(Math.max(a.y, b.y, c.y) / dy));
+      if (x0 >= x1 || y0 >= y1) continue;
+      const area = signedPolygonArea([a, b, c]);
+      let ring = clipConvexHalfPlane([a, b, c], p => p.x);
+      ring = clipConvexHalfPlane(ring, p => p.y);
+      ring = clipConvexHalfPlane(ring, p => width - p.x);
+      ring = clipConvexHalfPlane(ring, p => height - p.y);
+      if (area <= 0 || signedPolygonArea(ring) <= 0) continue;
+      // The two sub-areas give the weights on this sloping triangle.
+      face(ring, p => a.z + ((b.z - a.z) * signedPolygonArea([a, p, c]) + (c.z - a.z) * signedPolygonArea([a, b, p])) / area);
+      drawn.add(surface.id);
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+        const key = y * nx + x;
+        const cell = masks.get(key);
+        if (cell) cell.push(ring);
+        else masks.set(key, [ring]);
       }
     }
   }
 
   // Keep the original coarse grid outside cuts. Interpolate every new
   // boundary vertex on its original grid face, never on the other side.
+  const points: Vec2[] = [];
+  for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) {
+    const x = i * dx, y = j * dy;
+    points.push({ x: bl.x + x * ux + y * vx, y: bl.y + x * uy + y * vy });
+  }
+  const samples = querySurfaceElevations(model.elements, points,
+    { includeSlope: false, filter: el => !drawn.has(el.id) && standing?.of(el) !== "absent" });
   const grid: { x: number; y: number; z: number; index: number }[] = [];
   for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) {
     const x = i * dx, y = j * dy;
-    const sample = querySurfaceElevation(model.elements, bl.x + x * ux + y * vx, bl.y + x * uy + y * vy,
-      { includeSlope: false, filter: el => !drawn.has(el.id) && standing?.of(el) !== "absent" });
-    const z = sample?.elevationMm ?? 0;
+    const z = samples[grid.length]?.elevationMm ?? 0;
     grid.push({ x, y, z, index: vertex({ x, y }, z) });
   }
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {

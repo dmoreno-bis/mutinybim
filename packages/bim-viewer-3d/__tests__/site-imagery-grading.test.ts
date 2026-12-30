@@ -10,7 +10,7 @@ import { TuftField, TuftMaterial, coverWith, topWith } from "../src/tufts";
 
 beforeAll(() => installFirstPartyAddOns());
 
-function site(rotationDeg: number) {
+function site(rotationDeg: number, existing = true) {
   const m = twoLevels("aerial over cut");
   const grade = (role: "existing" | "proposed", lo: number, hi: number, base: number) => m.ok({
     type: "civil.build_grading_surface", id: role, name: role, role, levelId: "L1", featureLineIds: [],
@@ -18,7 +18,7 @@ function site(rotationDeg: number) {
       xMm: x, yMm: y, elevationMm: base + x / 10,
     })),
   });
-  grade("existing", -30_000, 30_000, 1000);
+  if (existing) grade("existing", -30_000, 30_000, 1000);
   m.ok({ type: "set_site_visual_context", imageryDrape: { uri: "/a.png", rotationDeg,
     boundsMm: { minX: -16_000, minY: -16_000, maxX: 16_000, maxY: 16_000 } } });
   const survey = m.head;
@@ -116,4 +116,15 @@ it("grows blades on the remaining surveyed terrain only, including after the pad
   expect(inside(survey)).toBeGreaterThan(0);
   expect(inside(cut)).toBe(0);
   field.dispose();
+});
+
+it("captures a small proposed pad even without a background survey", () => {
+  const { cut } = site(0, false);
+  const renderer = new SiteContextRenderer({ textureLoader: (_uri, load) => load(new THREE.Texture()) });
+  try {
+    renderer.sync(cut);
+    expect(imageAt(renderer, 1.7, 2.4)).toBeCloseTo(-0.105, 5);
+  } finally {
+    renderer.dispose();
+  }
 });

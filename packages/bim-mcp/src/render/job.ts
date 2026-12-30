@@ -3,7 +3,7 @@ import { availableParallelism } from "node:os";
 import {
   draftElements,
   kindRowOf,
-  recordsOfKinds,
+  terrainRecords,
   mergeViewAtmosphere,
   resolveViewElement,
   sampleCameraPath,
@@ -251,7 +251,7 @@ const STILL_GROUND_DROP_MM = 3;
 /** Apply the saved view's terrain switch before extraction, so hidden ground
  * also leaves the still's bounds and triangle budget. Keep export and the saved view untouched. */
 function withoutTerrain(model: ModelState, view: ViewElement): ModelState {
-  const terrain = recordsOfKinds(model.elements, ["civil.grading_surface"]);
+  const terrain = terrainRecords(model.elements);
   if (!terrain.length) return model;
   const hidden = new Set(view.props?.hiddenElementIds);
   for (const surface of terrain) hidden.add(surface.id);
