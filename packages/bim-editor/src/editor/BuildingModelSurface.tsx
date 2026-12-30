@@ -1107,7 +1107,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     setAssistantSelection(null)
     setSelection(null)
   }, [assistantScope])
-  const pendingMergeApprovals = usePendingMergeApprovals(projectId, Boolean(authorityModelId))
+  // BranchHeader already reads the native review list. Only legacy hosts
+  // use the checklist queue and its separate responsibility assignments.
+  const pendingMergeApprovals = usePendingMergeApprovals(projectId, Boolean(authorityModelId && !host.data.pullRequests))
   const lastAnnouncedApprovalCountRef = useRef(0)
   useEffect(() => {
     if (pendingMergeApprovals.count > lastAnnouncedApprovalCountRef.current) {
@@ -4585,6 +4587,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               projectName={projectName}
               projectId={projectId}
               proposalsRefreshKey={open.kind === 'hub' && open.section === 'pull-requests' ? -1 : proposalsRefreshKey}
+              onOpenPullRequest={id => {
+                closeCoordination()
+                openPullRequest(id)
+              }}
               onReviewProposal={(_branch, proposal) => {
                 if (host.data.pullRequests && proposal.pullNumber !== undefined) {
                   openPullRequest(proposal.id)
