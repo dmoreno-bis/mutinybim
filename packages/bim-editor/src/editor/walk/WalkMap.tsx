@@ -145,15 +145,16 @@ export function WalkMap({ viewer }: { viewer: ModelViewer3D }) {
     </Button>
   )
   return (
-    <div className="relative h-0 shrink-0 @max-[36rem]/walk:mb-3 @max-[36rem]/walk:h-auto">
-      <div data-testid="walk-map" className="absolute bottom-4 right-3 flex items-center gap-1.5 @max-[36rem]/walk:static @max-[36rem]/walk:mr-3 @max-[36rem]/walk:justify-end">
-        <div className="relative w-[clamp(9rem,26dvh,15rem)] @max-[36rem]/walk:w-[min(46cqw,11rem)]">
+    <div className="relative h-0 shrink-0 @max-[36rem]/walk:mb-1 @max-[36rem]/walk:h-auto">
+      <div data-testid="walk-map" className="absolute bottom-2 right-3 flex items-center gap-1.5 @max-[36rem]/walk:static @max-[36rem]/walk:mr-3 @max-[36rem]/walk:justify-end">
+        <figure className="w-[clamp(9rem,26dvh,15rem)] @max-[36rem]/walk:w-[min(46cqw,11rem)]">
           <MapDrawing frame={frame} view={view} room={room} />
-          <div className="absolute -bottom-2 left-1/2 flex max-w-[74%] -translate-x-1/2 items-center gap-1.5 rounded-full border border-(--mutiny-paper)/30 bg-(--mutiny-paper-text) px-2.5 py-1 text-xs font-semibold text-(--mutiny-paper) shadow-sm">
+          {/* Keep the caption in flow so the south edge stays visible when fitting a long floor. */}
+          <figcaption className="relative mx-auto -mt-1 flex w-fit max-w-full items-center gap-1.5 rounded-full border border-(--mutiny-paper)/30 bg-(--mutiny-paper-text) px-2.5 py-1 text-xs font-semibold text-(--mutiny-paper) shadow-sm">
             <Layers className="size-3.5 shrink-0 text-(--mutiny-accent)" />
             <span className="truncate">{plan?.name ?? 'Nearby'}</span>
-          </div>
-        </div>
+          </figcaption>
+        </figure>
         <div role="group" aria-label="Map zoom" className="flex flex-col gap-1.5">
           {control('Zoom in', view.closer, Plus)}
           {control('Zoom out', view.wider, Minus)}

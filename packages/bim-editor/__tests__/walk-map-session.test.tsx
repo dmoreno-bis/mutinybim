@@ -42,3 +42,21 @@ test('a zoom that fits the new floor offers Follow immediately and keeps followi
   fireEvent.click(screen.getByRole('button', { name: 'Follow my position' }))
   expect(position()).toBe(centered)
 })
+
+test('fitting a long floor keeps the floor caption below the south-facing position arrow', () => {
+  let publish = (_frame: WalkMapFrame) => undefined as void
+  const viewer = { onWalkMap: (cb: typeof publish) => { publish = cb } } as unknown as ModelViewer3D
+  render(<WalkMap viewer={viewer} />)
+  const plan = {
+    name: 'Ground floor', elevationMm: 0, bounds: { minX: 0, minY: 0, maxX: 6000, maxY: 90000 },
+    floors: [], rooms: [], walls: [],
+  }
+  act(() => publish({ at: { x: 3000, y: 100, z: 0 }, plan, heading: 180, others: [] }))
+  fireEvent.click(screen.getByRole('button', { name: 'Fit building' }))
+  const marker = screen.getByTestId('walk-map-you').getAttribute('transform')
+  const south = Number(marker?.match(/translate\(\S+ ([^)]+)\)/)?.[1])
+  expect(south).toBeGreaterThan(80)
+  const caption = screen.getByText(plan.name).parentElement
+  expect(caption).not.toHaveClass('absolute')
+  expect(screen.getByRole('img').nextElementSibling).toBe(caption)
+})
