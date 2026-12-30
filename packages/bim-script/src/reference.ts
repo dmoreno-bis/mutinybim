@@ -9583,7 +9583,7 @@ export interface VerificationCoverageSpec {
   readonly tolerance?: Measure;
   readonly skipRules?: readonly string[];
   readonly onlyRules?: readonly string[];
-  readonly ruleParams?: Readonly<Record<string, Readonly<Record<string, RuleParamValue>>>>;
+  readonly ruleParams?: Readonly<Record<string, Readonly<Record<string, number | string | boolean | readonly string[]>>>>;
 }
 export type RegisterCell = string | number | boolean | null | undefined;
 export type RegisterRow = Readonly<Record<string, RegisterCell>>;
