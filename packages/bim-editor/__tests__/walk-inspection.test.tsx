@@ -14,7 +14,7 @@ const png = new Blob(['walk'], { type: 'image/png' })
 function setup() {
   const fillText = jest.fn()
   const drawing: Partial<CanvasRenderingContext2D> = {
-    canvas: document.createElement('canvas'), getTransform: jest.fn().mockReturnValue({ d: 1 }), setTransform: jest.fn(), clearRect: jest.fn(),
+    canvas: document.createElement('canvas'), getTransform: jest.fn().mockReturnValue({ a: 1, d: 1 }), setTransform: jest.fn(), clearRect: jest.fn(),
     beginPath: jest.fn(), arc: jest.fn(), stroke: jest.fn(), fill: jest.fn(), moveTo: jest.fn(), lineTo: jest.fn(),
     measureText: jest.fn().mockReturnValue({ width: 90 }), roundRect: jest.fn(), fillText,
   }
@@ -105,4 +105,26 @@ test('an encoder failure is reported and allows another photo', async () => {
   expect(triggerBlobDownload).not.toHaveBeenCalled()
   await act(async () => { key('Digit4') })
   expect(triggerBlobDownload).toHaveBeenCalledTimes(1)
+})
+
+test.each([[10, 14], [290, 298], [-600, 12]])('a measurement at the edge stays readable on the photo at %i', async (x1, x2) => {
+  const { viewer } = setup()
+  viewer.walkMeasurePoint.mockReturnValueOnce({ ...start, x: x1 }).mockReturnValueOnce({ ...end, x: x2 })
+  key('Digit5')
+  key('Digit5')
+  const ink = jest.fn()
+  const canvas = document.createElement('canvas')
+  canvas.width = 600
+  canvas.height = 1200
+  const drawing: Partial<CanvasRenderingContext2D> = {
+    canvas, getTransform: jest.fn().mockReturnValue({ a: 2, d: 2 }),
+    beginPath: jest.fn(), arc: jest.fn(), stroke: jest.fn(), fill: jest.fn(), moveTo: jest.fn(), lineTo: jest.fn(),
+    measureText: jest.fn().mockReturnValue({ width: 90 }), roundRect: ink, fillText: jest.fn(),
+  }
+  viewer.captureWalkPhoto.mockImplementationOnce(async draw => { draw?.(drawing as CanvasRenderingContext2D); return png })
+  await act(async () => { key('Digit4') })
+  const [x, , width] = ink.mock.calls[0]!
+  expect(width).toBe(108)
+  expect(x).toBeGreaterThanOrEqual(0)
+  expect(x + width).toBeLessThanOrEqual(300)
 })
