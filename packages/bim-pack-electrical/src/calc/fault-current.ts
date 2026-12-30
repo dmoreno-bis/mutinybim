@@ -288,7 +288,7 @@ const amps = (a: number) => `${Math.round(a).toLocaleString("en-US")} A`;
 
 /** The rating a panel prints (`aic`, amps; a value under 1,000 is read as kA, as schedules write "22"). */
 export function interruptingRatingA(elements: ModelElements, part: PartInstance): number | null {
-  const v = partNumber(elements, part, "aic", "sccr", "kaic", "aic_rating");
+  const v = partNumber(elements, part, "aic", "kaic", "aic_rating");
   return v === null ? null : v < 1000 ? v * 1000 : v;
 }
 
