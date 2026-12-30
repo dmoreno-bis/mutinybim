@@ -383,8 +383,8 @@ function drainOutfall(version: string): LibraryEntry {
     typeName: "Point of connection",
     category: "pipe_accessory",
     description: "Point-of-connection / outfall terminal where a drain leaves the building (to storm, to sewer, to approved receptor, or to existing). Accepts any gravity drain service and size.",
-    typeParams: [len("width", "Width"), len("depth", "Depth"), len("height", "Height"), DRAINAGE_ROLE, txt("material_id", "Material")],
-    typeValues: { width: 8 * IN, depth: 8 * IN, height: 8 * IN, drainage_role: "drain_outfall", material_id: "plumbing_gas.cast_iron_dwv" },
+    typeParams: [len("width", "Width"), len("depth", "Depth"), len("height", "Height"), len("connection_size", "Connection size"), DRAINAGE_ROLE, txt("material_id", "Material")],
+    typeValues: { width: 8 * IN, depth: 8 * IN, height: 8 * IN, connection_size: 4 * IN, drainage_role: "drain_outfall", material_id: "plumbing_gas.cast_iron_dwv" },
     instanceParams: [
       txt("room", "Room"),
       { name: "outfall_destination", label: "Outfall destination", kind: "choice", choices: ["to_storm", "to_sewer", "to_approved_receptor", "to_existing"], default: "to_existing" },
@@ -394,7 +394,7 @@ function drainOutfall(version: string): LibraryEntry {
       { name: "elevation_confidence", label: "Elevations are", kind: "choice", choices: ["verified", "assumed", "field_verify"] },
     ],
     connectors: [
-      { id: "in", label: "Drain inlet", domain: "pipe", systemKind: "sanitary", flowDirection: "in", position: [neg("width"), 0, 0], direction: [-1, 0, 0], shape: "none" },
+      { id: "in", label: "Drain inlet", domain: "pipe", systemKind: "sanitary", flowDirection: "in", position: [neg("width"), 0, 0], direction: [-1, 0, 0], shape: "round", diameter: p("connection_size"), endType: pipeEndTypeFor("sanitary") },
     ],
     geometry: [
       { kind: "cylinder", center: [0, 0, 0], radius: { param: "width", scale: 0.42 }, height: { param: "width", scale: 0.5 }, axis: "x" },
