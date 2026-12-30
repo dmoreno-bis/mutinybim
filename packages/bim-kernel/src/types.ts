@@ -1,3 +1,4 @@
+import { branchReviewRulesOf, branchReviewRulesSchema, sameBranchReviewRules, type BranchReviewRule } from "./branch-review";
 import type { StraightSliderAttachment } from "./straight-slider";
 import type { SavedOperation } from "./saved-operations";
 import type { DrawingItem, SheetProps, ViewProps, ViewTemplateElement, ViewType, Viewport } from "./documents";
@@ -966,14 +967,16 @@ export interface ModelSettings {
    * `set_branch_approvals`; Main itself always asks. Absent: "each_step".
    */
   readonly branchApprovals?: BranchApprovals;
+  /** Ordered source name rules for submitting pull requests. No match requires approval. */
+  readonly branchReviewRules?: readonly BranchReviewRule[];
 }
 
 /**
  * The branch approval rule (#1402): "none" lets an agent's ordinary model
  * edits on a verified development branch land without a per-step approval, for anyone who may edit
  * that branch; "each_step" asks a person for every result, as on Main.
- * Sign-offs and locks, writes outside the model, file exports, proposing a
- * merge to Main and closing a branch always ask.
+ * Submission for review has its own rules. Sign-offs and locks, external
+ * writes, file exports, approving a merge and closing a branch always ask.
  */
 export type BranchApprovals = "each_step" | "none";
 
@@ -983,6 +986,12 @@ export const DEFAULT_BRANCH_APPROVALS: BranchApprovals = "each_step";
 /** The branch approval rule in force on a model, read from its Main settings. */
 export function branchApprovalsOf(settings: Pick<ModelSettings, "branchApprovals"> | undefined): BranchApprovals {
   return settings?.branchApprovals ?? DEFAULT_BRANCH_APPROVALS;
+}
+
+/** Compare both owner-controlled settings, including changes made by undo or a batch. */
+export function branchApprovalPolicyChanged(before: ModelSettings, after: ModelSettings): boolean {
+  return branchApprovalsOf(before) !== branchApprovalsOf(after) ||
+    !sameBranchReviewRules(branchReviewRulesOf(before), branchReviewRulesOf(after));
 }
 
 export const DEFAULT_PARTITION: Partition = { level: "L1", zone: "Z1", discipline: "mechanical" };
@@ -1019,7 +1028,9 @@ export function readModelSettings(raw: unknown): ModelSettings {
     if (typeof v !== "number" || !Number.isFinite(v) || v < 0) throw new Error(`Model setting ${key} must be a number of mm, got ${JSON.stringify(v)}`);
     out[key] = v;
   }
-  const { packs: rawPacks, requirementsSources: rawRequirementsSources, strictProvenance: rawStrictProvenance, unitSystem: rawUnitSystem, branchApprovals: rawBranchApprovals, ...others } = value as Record<string, unknown>;
+  const { packs: rawPacks, requirementsSources: rawRequirementsSources, strictProvenance: rawStrictProvenance, unitSystem: rawUnitSystem, branchApprovals: rawBranchApprovals, branchReviewRules: rawReviewRules, ...others } = value as Record<string, unknown>;
+  const rules = rawReviewRules === undefined ? undefined : branchReviewRulesSchema.safeParse(rawReviewRules);
+  if (rules && !rules.success) throw new Error("Model setting branchReviewRules must be a list of valid branch review rules.");
   const packs = readPackPins(rawPacks);
   const requirementsSources = readRequirementsSourcePins(rawRequirementsSources);
   const strictProvenance = typeof rawStrictProvenance === "boolean" ? rawStrictProvenance : undefined;
@@ -1033,6 +1044,7 @@ export function readModelSettings(raw: unknown): ModelSettings {
     ...(strictProvenance !== undefined ? { strictProvenance } : {}),
     ...(unitSystem !== undefined ? { unitSystem } : {}),
     ...(branchApprovals !== undefined ? { branchApprovals } : {}),
+    ...(rules ? { branchReviewRules: rules.data } : {}),
   };
 }
 

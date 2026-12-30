@@ -105,3 +105,19 @@ it('uses the live owner grant for note visibility independently of a copy’s wr
     expect(store.getSnapshot().privateNotesVisible).toBe(visible)
   }
 })
+
+it('lets the manager publish only matching branches for review, separately from editing', () => {
+  const { session, send } = connection()
+  render(<BranchApprovalDialog main={main} pending={false}
+    submit={(choice, rules) => session.setBranchApprovals(main, choice, rules)} onClose={jest.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Add rule' }))
+  expect(screen.getByRole('button', { name: 'Save rules' })).toBeDisabled()
+  fireEvent.change(screen.getByLabelText('Source branch 1'), { target: { value: 'work/*' } })
+  fireEvent.change(screen.getByLabelText('Review action 1'), { target: { value: 'none' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save rules' }))
+  expect(send.mock.calls[0]?.[0]).toMatchObject({
+    type: 'batch_edits', expectedHeadRevision: main.revision,
+    commands: [{ type: 'set_branch_approvals', approvals: 'each_step', expectedReviewRules: [],
+      reviewRules: [{ pattern: 'work/*', approvals: 'none' }] }],
+  })
+})

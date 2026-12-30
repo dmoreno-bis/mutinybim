@@ -258,6 +258,7 @@ describe("hosted branching (#672) and disjoint-changeset rebase (#669)", () => {
       "branches.rebaseFromMain",
       "branches.mergeInto",
       "branches.setApprovals",
+      "branches.reviewRules",
       "branches.approvals",
       "branches.rebase",
       "branches.reopen",

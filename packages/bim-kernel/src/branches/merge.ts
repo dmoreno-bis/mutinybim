@@ -1375,6 +1375,7 @@ const MODEL_SETTINGS_KEYS = [
   "strictProvenance",
   "unitSystem",
   "branchApprovals",
+  "branchReviewRules",
 ] as const;
 
 type ModelSettingsKey = (typeof MODEL_SETTINGS_KEYS)[number];
@@ -1386,6 +1387,7 @@ function normalizeSettingValue(settings: ModelSettings, key: ModelSettingsKey): 
   if (key === "unitSystem") return raw ?? "imperial";
   if (key === "strictProvenance") return raw ?? false;
   if (key === "branchApprovals") return raw ?? DEFAULT_BRANCH_APPROVALS;
+  if (key === "branchReviewRules") return raw ?? [];
   return raw;
 }
 
@@ -1437,7 +1439,7 @@ export function threeWayMergeSettings(
   for (const key of MODEL_SETTINGS_KEYS) {
     // The target owns its approval policy. A branch snapshot may predate
     // revocation on Main and must never carry permission through a merge.
-    if (key === "branchApprovals") continue;
+    if (key === "branchApprovals" || key === "branchReviewRules") continue;
     const bNorm = normalizeSettingValue(base, key);
     const oNorm = normalizeSettingValue(ours, key);
     const tNorm = normalizeSettingValue(theirs, key);

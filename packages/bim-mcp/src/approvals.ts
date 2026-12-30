@@ -86,6 +86,8 @@ export interface ApprovalProposal {
   readonly changesBranchApprovals?: true;
   /** Approving and executing a hosted branch merge into Main or a parent branch always needs explicit human consent. */
   readonly approvesBranchMerge?: true;
+  /** Publishing the comparison never conveys permission to land it. */
+  readonly proposesBranchMerge?: true;
   /**
    * What the apply really does, by consequence family (deletes, exports,
    * sign-offs, geometry, properties, creates), with a bounded before → after
@@ -120,6 +122,7 @@ export interface BranchRuleGrant {
   readonly baseModelId: string;
   readonly branchId: string;
   readonly approvals: "none";
+  readonly forReview?: true;
 }
 
 /** Both hosted and local gates require a grant for this exact branch and project. */
@@ -128,7 +131,8 @@ export function branchRuleApplies(proposal: ApprovalProposal): boolean {
   const on = proposal.modelId ? parseBranchModelId(proposal.modelId) : null;
   return !!on && grant?.approvals === "none" && grant.projectId === proposal.projectId &&
     grant.baseModelId === on.baseModelId && grant.branchId === on.branchId &&
-    (!proposal.pullComment || proposal.pullSourceBranchId === on.branchId) &&
+    grant.forReview === proposal.proposesBranchMerge &&
+    (!proposal.pullComment || (!grant.forReview && proposal.pullSourceBranchId === on.branchId)) &&
     !proposal.changesBranchApprovals && !proposal.approvesBranchMerge && !proposal.reviewedActionReceipt && !proposal.exportDetails?.length;
 }
 

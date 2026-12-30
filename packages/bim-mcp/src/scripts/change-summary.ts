@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { branchApprovalsOf, type BranchApprovals, canonicalJson, describedRecordWords, executeCommand, isLiveElement, recordsDescribing, withUpgradePolicy, type BranchBase, type CommandContext, type ModelState, type StoryRead } from "@permitzip/bim-kernel";
+import { branchApprovalPolicyChanged, branchReviewRulesOf, branchApprovalsOf, sameBranchReviewRules, type BranchApprovals, canonicalJson, describedRecordWords, executeCommand, isLiveElement, recordsDescribing, withUpgradePolicy, type BranchBase, type CommandContext, type ModelState, type StoryRead } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { applyConsequences, landingOf, type ApplyConsequences, type ModelSlice, type ScriptOutput } from "@permitzip/bim-script";
 import { scriptApprovalTier, type ScriptApprovalTier, type ScriptChangeSummary } from "./tier";
@@ -50,6 +50,7 @@ export interface ScriptEditChangeReport extends ScriptChangeReport {
 export interface ScriptChangeReport {
   /** Derived from the checked model transition, independently of the script label. */
   readonly branchApprovalChange?: BranchApprovals;
+  readonly reviewRuleChange?: string;
   readonly resolvedStoreys?: readonly StoryRead[];
   /** Records about something a step deletes that the script did not read, so its own report couldn't name them. */
   readonly unreadRecords?: readonly string[];
@@ -146,7 +147,12 @@ export function editsChange(head: ModelState, output: Extract<ScriptOutput, { ki
       if (head.elements[id] && !Object.hasOwn(slice.elements, id)) outside = true;
     }
     const nextRule = branchApprovalsOf(model.settings);
-    const policyChanged = nextRule !== branchApprovalsOf(head.settings);
+    const policyChanged = branchApprovalPolicyChanged(head.settings, model.settings);
+    const rules = branchReviewRulesOf(model.settings);
+    const reviewRuleChange = sameBranchReviewRules(branchReviewRulesOf(head.settings), rules) ? undefined
+      : rules.length === 0 ? "Remove all review rules. Ask before submitting any branch for review."
+      : "Replace review rules. First matching source name wins. Automatic submission also updates open reviews. " +
+        rules.map(r => JSON.stringify(r.pattern) + (r.approvals === "none" ? " auto-submit" : " ask")).join(", ") + ". Other branches ask.";
     const touchesSignoffs = policyChanged || output.batches.some((b) => b.commands.some((c) => isSignoffStep(c.type)));
     const summary: ScriptChangeSummary = { creates, edits, deletes, crossSystem: false, touchesSignoffs, insidePreviewedScope: !outside };
     const alternate = () => {
@@ -157,6 +163,6 @@ export function editsChange(head: ModelState, output: Extract<ScriptOutput, { ki
       before: head, after: model, changedIds: changed, previewedElements: slice.elements, exports: output.exports ?? [],
       operations: output.batches.flatMap((b) => b.commands.map((c) => c.type)),
     });
-    return { summary, tier: scriptApprovalTier(summary), changedIds: [...changed], consequences, after: model, alternate, ...(unreadRecords.size > 0 ? { unreadRecords: [...unreadRecords] } : {}), ...(policyChanged ? { branchApprovalChange: nextRule } : {}), ...(resolvedStoreys.length ? { resolvedStoreys } : {}) };
+    return { summary, tier: scriptApprovalTier(summary), changedIds: [...changed], consequences, after: model, alternate, ...(unreadRecords.size > 0 ? { unreadRecords: [...unreadRecords] } : {}), ...(policyChanged ? { branchApprovalChange: nextRule, ...(reviewRuleChange ? { reviewRuleChange } : {}) } : {}), ...(resolvedStoreys.length ? { resolvedStoreys } : {}) };
   });
 }

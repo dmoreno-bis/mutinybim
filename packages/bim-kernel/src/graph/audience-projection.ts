@@ -91,8 +91,9 @@ export function independentFork(source: ModelState, modelId: string): ModelState
   for (const element of elementValues(source.elements)) {
     elements[element.id] = { ...filterPrivateNotesFor(element, null), version: 0, authoredRev: {} };
   }
-  // Permission for unattended branch edits belongs to the original model alone.
-  const settings: ModelState["settings"] = source.settings.branchApprovals === "none" ? { ...source.settings, branchApprovals: DEFAULT_BRANCH_APPROVALS } : source.settings;
+  // Unattended edits and reviews belong to the original model alone.
+  const { branchReviewRules: _reviewRules, ...other } = source.settings;
+  const settings = other.branchApprovals === "none" ? { ...other, branchApprovals: DEFAULT_BRANCH_APPROVALS } : other;
   return { modelId, revision: asRevision(0), elements, connections: source.connections, settings };
 }
 

@@ -5673,7 +5673,9 @@ export interface BranchRebaseSpec { readonly onto?: "parent" | "main"; readonly 
 export interface BranchMergeIntoSpec { readonly source?: string; readonly target: string; readonly summary?: string; readonly resolutions?: readonly (BranchRebaseResolution | { readonly choose: "ours"; readonly elementIds: readonly string[] })[]; readonly includeIds?: readonly string[]; readonly closeSource?: boolean }
 /** branches.approvals / branches.setApprovals: "each_step" (default) asks for approval. "none" allows unattended agent work on verified development branches, including comments with pictures on their own pull requests. Main and requests for review always ask. */
 export type BranchApprovals = "each_step" | "none";
-export interface BranchApprovalsSpec { readonly approvals: BranchApprovals }
+/** First matching source branch name wins. * matches any string including /, ? matches one character. */
+export type BranchReviewRule = { readonly pattern: string; readonly approvals: BranchApprovals };
+export interface BranchApprovalsSpec { readonly approvals: BranchApprovals; readonly reviewRules?: readonly BranchReviewRule[] }
 /** branches.close target: a branch id, composite <model>~<branch id>, or exact name (never "main"), and an optional reason shown on the approval. */
 export interface BranchCloseSpec { readonly target: string; readonly reason?: string }
 /** Exact closed branch id from branches.list. Reopen on Main. */

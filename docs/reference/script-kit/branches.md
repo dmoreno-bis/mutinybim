@@ -18,6 +18,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`branches.rebaseFromMain`](#branchesrebasefrommain): Requests pulling/rebasing Main's latest changes into the current open hosted branch using field-level three-way merge.
 - [`branches.mergeInto`](#branchesmergeinto): Requests merging one hosted branch into another.
 - [`branches.setApprovals`](#branchessetapprovals): A model manager sets this rule on Main with human approval. `each_step` (default) asks for every step.
+- [`branches.reviewRules`](#branchesreviewrules): Read Main’s ordered pull request submission rules.
 - [`branches.approvals`](#branchesapprovals): Read the owner’s rule on Main. `each_step` (default) requires approval. `none` enables unattended work on eligible development branches.
 - [`branches.rebase`](#branchesrebase): Requests pulling the parent's latest changes into the current open branch with a field-level three-way merge: its parent branch, or Main for a branch started from Main (`onto` defaults to `"parent"`; `"main"` is for a branch started from Main).
 - [`branches.reopen`](#branchesreopen): Reopen a closed branch from Main by its exact id.
@@ -236,7 +237,7 @@ export default defineScript({
 
 ## branches.proposeMerge
 
-Request a merge proposal for the whole current hosted branch. Accepts optional `summary` and optional `target` (another open sibling working branch from the same parent, by id or exact name; defaults to the branch's parent or Main). Filters such as `onlyIds` are refused. Check its parent before proposing. A nested branch targets its parent branch by default, a top-level branch targets Main, and naming an open sibling branch from the same parent pins that sibling as the destination while leaving Main untouched when landing on a working copy. Once a nested branch's parent has merged into Main, a parent-targeted branch targets Main (re-parent on merge), compared from where the branch started on that parent: the parent's work is already on Main, so only this branch's own edits are proposed and Main changing a field it changed is listed in `conflicts`. After some approved parts have merged, an open branch compares those records with what merged, so a later change or deletion is proposed and only a separate edit on the target conflicts. The same goes for work that reached the target through another branch: deleting it here proposes deleting it there. Where the history can't prove the target got a record from this branch, nothing is deleted and `proposal.not_deleted` lists it (`check_cut_short`: too many branches to follow). Read those before saying the target has everything. The preview submits nothing: on hosted MutinyBIM it shows the proposal the editor's Propose merge would save (`proposal`: target, both heads, parts, conflicts). Inspect `proposal.check_results` for the checked revision, scope, severity counts, completeness and top findings before applying. Missing or null means unavailable. The person approves every apply; the branch approval rule never covers it. The apply then saves that proposal for the person, naming the assistant, or refuses it as stale. For a stale open pull request, the author or owner can submit the latest revisions with the same operation. The same operation asks for the checks again when none of them ran (`complete: false`, and `ran: false` for each). The preview names the discussion (`proposal.refreshes`) and version (`proposal.pull_version`). A refresh keeps the title, body, reviewers and threads, and adds the summary to the activity log. If the discussion changes during approval, preview again. It needs edit access to the branch and its target. A proposal does not approve or apply changes. The saved `proposal.checks` in `branches.list` or `branches.current` may cover an older revision. For a hosted pull request, use `pullRequests.get` for current checks. These run on the source branch only. When available, checks.scope identifies the comparison revisions. Rebase before refreshing to include target changes. The target branch can require complete checks with no errors on the latest revision. On a model server that doesn't review merges (no approval provider), it is refused at the preview and no proposal is made. Run in its own script without model edits.
+Request a merge proposal for the whole current hosted branch. Accepts optional `summary` and optional `target` (another open sibling working branch from the same parent, by id or exact name; defaults to the branch's parent or Main). Filters such as `onlyIds` are refused. Check its parent before proposing. A nested branch targets its parent branch by default, a top-level branch targets Main, and naming an open sibling branch from the same parent pins that sibling as the destination while leaving Main untouched when landing on a working copy. Once a nested branch's parent has merged into Main, a parent-targeted branch targets Main (re-parent on merge), compared from where the branch started on that parent: the parent's work is already on Main, so only this branch's own edits are proposed and Main changing a field it changed is listed in `conflicts`. After some approved parts have merged, an open branch compares those records with what merged, so a later change or deletion is proposed and only a separate edit on the target conflicts. The same goes for work that reached the target through another branch: deleting it here proposes deleting it there. Where the history can't prove the target got a record from this branch, nothing is deleted and `proposal.not_deleted` lists it (`check_cut_short`: too many branches to follow). Read those before saying the target has everything. The preview submits nothing: on hosted MutinyBIM it shows the proposal the editor's Propose merge would save (`proposal`: target, both heads, parts, conflicts). Inspect `proposal.check_results` for the checked revision, scope, severity counts, completeness and top findings before applying. Missing or null means unavailable. Submission asks a person unless Main allows unattended submission for the source name (see `branches.reviewRules`). Matching open pull requests update automatically on source commits. Merge approval remains separate. The apply then saves that proposal for the person, naming the assistant, or refuses it as stale. For a stale open pull request, the author or owner can submit the latest revisions with the same operation. The same operation asks for the checks again when none of them ran (`complete: false`, and `ran: false` for each). The preview names the discussion (`proposal.refreshes`) and version (`proposal.pull_version`). A refresh keeps the title, body, reviewers and threads, and adds the summary to the activity log. If the discussion changes during approval, preview again. It needs edit access to the branch and its target. A proposal does not approve or apply changes. The saved `proposal.checks` in `branches.list` or `branches.current` may cover an older revision. For a hosted pull request, use `pullRequests.get` for current checks. These run on the source branch only. When available, checks.scope identifies the comparison revisions. Rebase before refreshing to include target changes. The target branch can require complete checks with no errors on the latest revision. On a model server that doesn't review merges (no approval provider), it is refused at the preview and no proposal is made. Run in its own script without model edits.
 
 ```ts
 proposeMerge(ctx: ScriptContext, spec?: BranchProposeMergeSpec): void
@@ -366,7 +367,7 @@ export default defineScript({
 
 ## branches.setApprovals
 
-A model manager sets this rule on Main with human approval. `each_step` (default) asks for every step. Choosing `none` allows all authorized editors’ agents to apply edits, deletes, rebases and merges into the active development branch unattended. This covers comments, replies and findings with pictures on that branch’s own pull requests. Requests for review still ask. Only verified open development branches qualify. Check `lands_without_approval` in the preview. Main, sign-offs, locks, library writes, exports, proposals to Main and closing a branch still require approval. Read the rule on Main with `branches.approvals(ctx)`.
+A model manager sets this rule on Main with human approval. `each_step` (default) asks for every step. Choosing `none` allows all authorized editors’ agents to apply edits, deletes, rebases and merges into the active development branch unattended. This covers comments, replies and findings with pictures on that branch’s own pull requests. Requests for human review still ask. Only verified open development branches qualify. Check `lands_without_approval` in the preview. Main edits, sign-offs, locks, library writes, exports, approving a merge and closing a branch still require approval. The optional `reviewRules` replaces the ordered source branch patterns for submitting pull requests. Omit it to keep the current list, or pass [] to always ask. Read both settings on Main with `branches.approvals(ctx)` and `branches.reviewRules(ctx)`.
 
 ```ts
 setApprovals(ctx: ScriptContext, spec: BranchApprovalsSpec): void
@@ -374,7 +375,7 @@ setApprovals(ctx: ScriptContext, spec: BranchApprovalsSpec): void
 
 Topics: branch, branches, approval, approvals, protection, protected branch, main, owner, settings
 
-Search phrases: approval on branches, no approval on branch, yolo branch, protected branch, branch protection, stop asking for approval on branch, turn off branch approvals, approve every step on branches
+Search phrases: approval on branches, no approval on branch, yolo branch, protected branch, branch protection, stop asking for approval on branch, turn off branch approvals, approve every step on branches, set branch review rules, allow unattended pull requests, configure branch patterns, allow automatic pull request submission
 
 <details><summary>Example script</summary>
 
@@ -388,6 +389,34 @@ export default defineScript({
     // On Main, as the model's owner: allow unattended edits on eligible development branches.
     branches.setApprovals(ctx, { approvals: "none" });
     ctx.label("Allow unattended work on eligible development branches");
+  },
+});
+```
+
+</details>
+
+## branches.reviewRules
+
+Read Main’s ordered pull request submission rules. A branch snapshot can be stale. The first case-sensitive match against the whole source branch name wins. * matches any string including / and ? matches one character. Other characters are literal. Up to 32 rules, each pattern up to 80 characters. No match or `each_step` asks a person. With `none`, authorized agents can submit for review unattended and matching open reviews update on source commits. This never grants permission to merge. See example branch-approval-rule and Showcase sheet G-709, step 9.
+
+```ts
+reviewRules(ctx: ScriptContext): readonly BranchReviewRule[]
+```
+
+Topics: branch, branches, review rules, pull request, patterns, approval, owner
+
+Search phrases: branch review rules, which branches allow unattended pull requests, pull request approval rules, branch name patterns, automatic review updates, automatic pull request refresh
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    ctx.report("Pull request rules", branches.reviewRules(ctx));
   },
 });
 ```

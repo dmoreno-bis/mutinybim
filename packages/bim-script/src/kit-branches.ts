@@ -2,7 +2,7 @@ import type { ScriptContext } from "./context";
 import { z } from "zod";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import type { ScriptBranchMergeIntoResolution, ScriptBranchRebaseResolution } from "./output";
-import { isReadonlyArray, branchApprovalsOf, type CompareToBaseOption, hasMergeResolutionValue, mergeIncludeIdsSchema, mergeIntoResolutionsInputSchema, MAX_MERGE_RESOLUTIONS, undoneRevisions, type BranchApprovals } from "@permitzip/bim-kernel";
+import { isReadonlyArray, branchApprovalsOf, branchReviewRulesOf, branchReviewRulesSchema, sameBranchReviewRules, type BranchReviewRule, type CompareToBaseOption, hasMergeResolutionValue, mergeIncludeIdsSchema, mergeIntoResolutionsInputSchema, MAX_MERGE_RESOLUTIONS, undoneRevisions, type BranchApprovals } from "@permitzip/bim-kernel";
 import type { SliceBranchQuestions } from "./branch-questions";
 import type { ScriptUndoHistory, SliceBranchInfo, SliceCompareToBase, SliceVariantReview } from "./slice";
 import { ScriptBuildError, onWorkingIfAny, recordBranchAction, workingSlice } from "./working";
@@ -88,7 +88,11 @@ export interface BranchApprovalsSpec {
    * the active development branch and rebases. Closure always asks.
    */
   readonly approvals: BranchApprovals;
+  /** Replace the ordered rules for submitting pull requests. Omit to preserve them, or pass [] to always ask. */
+  readonly reviewRules?: readonly BranchReviewRule[];
 }
+
+const APPROVAL_OPTIONS = knownOptionKeys<BranchApprovalsSpec>({ approvals: true, reviewRules: true });
 
 export interface BranchUndoSpec {
   /** One of your own saved revisions; default: your newest one that isn't an undo and still stands. */
@@ -511,7 +515,8 @@ export const branches = {
    * Requests a merge proposal into the parent branch or Main. Once the parent branch has merged into its own parent
    * (Main), the proposal goes there, compared from where this branch started: the parent's work is already there.
    * The author or owner can refresh a stale open pull request.
-   * The person approves each apply; it never applies the merge.
+   * A person approves submission unless Main allows it for this source name.
+   * Submitting for review never applies the merge.
    * Read hosted preview findings in `proposal.check_results`. The checks saved on
    * `branches.current(ctx)?.proposal` may cover an older source revision.
    */
@@ -641,16 +646,18 @@ export const branches = {
     return onWorkingIfAny(ctx, (model) => branchApprovalsOf(model.settings)) ?? branchApprovalsOf(undefined);
   },
 
+  /** Ordered rules for submitting branch work for review. Read on Main for current settings. */
+  reviewRules(ctx: ScriptContext): readonly BranchReviewRule[] {
+    return onWorkingIfAny(ctx, model => branchReviewRulesOf(model.settings)) ?? [];
+  },
+
   /**
-   * Main's owner only (a model manager): turn per-step approval on branches
-   * on (default `"each_step"`) or off (`"none"`) for all eligible development branches. Run it
-   * on Main; a person approves it, it lands as one revision in Main's
-   * history, and anyone else is refused by the model server. No-op when the
-   * rule is already `approvals`. Sign-offs and locks, library writes, file
-   * exports, proposing a merge and closing a branch ask every time
-   * whatever the rule.
+   * Main's owner sets the approval rule for development branch edits and,
+   * optionally, separate rules for submitting pull requests. Changing either
+   * always asks a person. Neither rule approves a merge into Main.
    */
   setApprovals(ctx: ScriptContext, spec: BranchApprovalsSpec): void {
+    if (spec && typeof spec === "object") assertKnownOptions(spec, APPROVAL_OPTIONS, "branches.setApprovals");
     const approvals = spec?.approvals;
     if (approvals !== "each_step" && approvals !== "none") {
       throw new ScriptBuildError('branches.setApprovals: approvals must be "each_step" (ask at each step) or "none" (no per-step approval on branches).');
@@ -659,8 +666,14 @@ export const branches = {
       throw new ScriptBuildError('branches.setApprovals: the rule is set on Main. Run this script with branch: "main".');
     }
     const current = branches.approvals(ctx);
-    if (current === approvals) return;
-    ctx.edit({ type: "set_branch_approvals", approvals, expected: current });
+    const next = branchReviewRulesSchema.optional().safeParse(spec.reviewRules);
+    if (!next.success) throw new ScriptBuildError(`branches.setApprovals: invalid reviewRules. ${next.error.issues[0]?.message}`);
+    const expectedReviewRules = branches.reviewRules(ctx);
+    if (current === approvals && (!next.data || sameBranchReviewRules(expectedReviewRules, next.data))) return;
+    ctx.edit({
+      type: "set_branch_approvals", approvals, expected: current,
+      ...(next.data ? { reviewRules: next.data, expectedReviewRules } : {}),
+    });
   },
 
   /** Reopen the original closed branch from Main, preserving its base and history. */

@@ -4555,7 +4555,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               onApprovalsOnMain={setApprovalsOnMain}
               revision={shown?.revision ?? null}
               {...(live && main && main.modelId === authorityModelId && shown?.modelId === main.modelId ? {
-                approvals: { main, pending: save.pending > 0, submit: rule => live.setBranchApprovals(main, rule) },
+                approvals: { main, pending: save.pending > 0, submit: (rule, rules) => live.setBranchApprovals(main, rule, rules) },
               } : {})}
               versions={versionEntries}
               versionError={versions.state.status === 'error' ? versions.state.message : undefined}

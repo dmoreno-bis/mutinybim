@@ -1870,6 +1870,8 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 - approvals: "each_step"|"none" (each_step: every agent result on a branch asks a person; none: allow unattended work on verified development branches)
 - expected: "each_step"|"none" (The rule in force now (each_step on a model that never set it))
+- reviewRules?: { pattern: string; approvals: "each_step"|"none" }[] (Replace the ordered source name rules for pull request submission. Omit to preserve them.)
+- expectedReviewRules?: { pattern: string; approvals: "each_step"|"none" }[] (The current list in order. Required when replacing reviewRules.)
 
 ## set_branch_system
 

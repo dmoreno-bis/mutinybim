@@ -63,6 +63,37 @@ describe("bim-script branches kit (#672)", () => {
     ]);
   });
 
+  it("replaces review rules independently and pins both prior settings for apply", async () => {
+    const reviewRules = [{ pattern: "sample/*", approvals: "none" }] as const;
+    const script = defineScript({
+      kind: "layout", reads: {}, parameters: {},
+      run(ctx) {
+        branches.setApprovals(ctx, { approvals: branches.approvals(ctx), reviewRules });
+        branches.setApprovals(ctx, { approvals: "each_step", reviewRules });
+        ctx.report("Staged", branches.reviewRules(ctx));
+      },
+    });
+    const run = (branch: SliceBranchInfo | null) => runScript(script, {
+      slice: sliceModel(baseModel(), {}, [], [], {}, { branch, branches: KNOWN_BRANCHES }),
+      values: {}, scriptHash: "sha256:branch-review",
+    });
+    const out = await run(null);
+    expect(out.kind === "edits" && out.batches.flatMap(b => b.commands)).toEqual([{
+      type: "set_branch_approvals", expected: "each_step", approvals: "each_step",
+      reviewRules, expectedReviewRules: [],
+    }]);
+    expect(out.report).toEqual([{ label: "Staged", value: reviewRules }]);
+    await expect(run(KNOWN_BRANCHES[0]!)).rejects.toThrow(/set on Main/);
+  });
+
+  it.each([
+    ["branch review rules", "branches.reviewRules"],
+    ["allow unattended pull requests", "branches.setApprovals"],
+    ["automatic pull request refresh", "branches.reviewRules"],
+  ])("finds %s", (query, expected) => {
+    expect(searchReference(query, 3).map(hit => hit.name)).toContain(expected);
+  });
+
   it("only checks a fork revision against a model it starts from", () => {
     const check = (modelId: string, from: string) => checkScriptOutput({ ...baseModel(2), modelId }, {
       kind: "branch_action", label: "Start review",

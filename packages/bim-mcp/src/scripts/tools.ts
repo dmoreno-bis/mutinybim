@@ -5,7 +5,7 @@ import { cappedElementIds, stringifyToolJson } from "../answers";
 import { createHash, randomUUID } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { asRevision, withTypeInstances, DEFAULT_SETTINGS, DISCARD_ON_MAIN, branchApprovalsOf, MAX_EDIT_BATCH_STEPS, assistantSelectionContextSchema, branchAcceptsEdits, commandSchema, parseBranchModelId, modelSetupHostPacks, canonicalJson, checkAssistantSelection, draftElements, elementCount, elementLevel, elementValues, executeCommand, gatedRecordFeatures, HOST_VOID_POINT, hostedIds, inInterest, isDeterminationRecord, orphanedMarkups, markupOwnerWarning, elementsOfKind, partitionOf, recordsOfKinds, renameLevelReferences, slabCutKinds, summarizeMergeConflicts, surfaceBoundPlacement, withUpgradePolicy, type AssistantSelectionContext, type BimElement, type BranchBase, type BranchRef, type Command, type LinkedSurfaceSource, type MergeConflict, type ModelState, type ScanCloud, MAIN_LINE_ID, partWithoutPictures, picturesLeftWords, timedWork } from "@permitzip/bim-kernel";
+import { asRevision, withTypeInstances, DEFAULT_SETTINGS, DISCARD_ON_MAIN, branchApprovalsOf, branchReviewApprovalsFor, MAX_EDIT_BATCH_STEPS, assistantSelectionContextSchema, branchAcceptsEdits, commandSchema, parseBranchModelId, modelSetupHostPacks, canonicalJson, checkAssistantSelection, draftElements, elementCount, elementLevel, elementValues, executeCommand, gatedRecordFeatures, HOST_VOID_POINT, hostedIds, inInterest, isDeterminationRecord, orphanedMarkups, markupOwnerWarning, elementsOfKind, partitionOf, recordsOfKinds, renameLevelReferences, slabCutKinds, summarizeMergeConflicts, surfaceBoundPlacement, withUpgradePolicy, type AssistantSelectionContext, type BimElement, type BranchBase, type BranchRef, type Command, type LinkedSurfaceSource, type MergeConflict, type ModelState, type ScanCloud, MAIN_LINE_ID, partWithoutPictures, picturesLeftWords, timedWork } from "@permitzip/bim-kernel";
 import { renderNeedsLinked3d } from "./render-images";
 import { contentHashOf, makeItem, MAX_SCRIPT_SOURCE_CHARS, scriptItemSchema, scriptReadsSchema, type PartTypeItem, type ScriptItem, type ScriptReads } from "@permitzip/bim-library";
 import { installedFirstPartyPacks, activePackSet, PackSet, withModelStatePacks, withPackSet } from "@permitzip/bim-kernel/packs";
@@ -2548,8 +2548,8 @@ function staleBaseToolResult(
 }
 
 /** A saved result with the branch rule's note when it landed without asking. */
-function withRuleNote(result: ToolResult, approved: { by?: string }): ToolResult {
-  return approved.by === "branch_rule" ? withSavedFields(result, { approved_by: "branch_rule", approval_note: BRANCH_RULE_NOTE }) : result;
+function withRuleNote(result: ToolResult, approved: { by?: string }, note = BRANCH_RULE_NOTE): ToolResult {
+  return approved.by === "branch_rule" ? withSavedFields(result, { approved_by: "branch_rule", approval_note: note }) : result;
 }
 
 function withRebasedField(result: ToolResult, rebasedFrom: number | undefined): ToolResult {
@@ -4568,7 +4568,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               if (previewed.result.status === "conflict" || previewed.result.status === "up_to_date") mergeProblem = previewed.message;
             } else mergeProblem = previewed.message;
           }
-          // The proposal as the host's review store would save it. Nothing is submitted until the person approves.
+          // The hosted review plan is read-only. Main can authorize the separate submission step.
           let proposalPlan: PlannedProposal | null = null;
           let checkRunId: string | undefined;
           let approveMergePlan: PlannedBranchMerge | null = null;
@@ -4609,7 +4609,9 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           }
           const ok = got.check.ok && liveProblem === null && mergeProblem === null;
           const previewAct = got.output.branchAction;
-          const previewRule = ok && eligibleBranchAction(previewAct, run)
+          const previewRule = ok && proposalPlan
+            ? await branchRuleFor(helpers, extra, args.project_id, run.head.modelId, null, proposalPlan.plan)
+            : ok && eligibleBranchAction(previewAct, run)
             ? await branchRuleFor(helpers, extra, args.project_id, run.head.modelId, mergePreview?.result)
             : undefined;
           const ownerWarning = ok && !args.level && !args.zone && got.output.branchAction.action === "rebase_from_main"
@@ -4618,7 +4620,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           // The approval tier stays bound to the apply request. A verified
           // branch grant can still let this merge land without a prompt.
           const mergeGrant = mergePreview && previewRule;
-          const branchApprovalAsked = previewAct.action === "approve_merge"
+          const branchApprovalAsked = previewRule?.forReview ? { approval_asks: "not_asked" as const } : previewAct.action === "approve_merge"
             ? { approval_asks: approvalAsks(helpers.approvals, { exportsFiles: false, approvesBranchMerge: true }) }
             : approvalAsked;
           const body = {
@@ -4643,18 +4645,20 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             approval,
             ...branchRuleFields(previewRule),
             ...(approval === "ask_every_time" && tier.tier === "ask_every_time" ? {
-              approval_reasons: mergeGrant
+              approval_reasons: previewRule?.forReview ? [REVIEW_RULE_NOTE] : mergeGrant
                 ? ["Merging branches requires approval unless the branch rule allows it when you apply."]
                 : tier.reasons,
             } : {}),
             ...branchApprovalAsked,
-            ...(liveProblem ? { message: liveProblem } : mergeProblem ? { message: mergeProblem } : mergePreview ? { message: `${mergePreview.message} Base: ${mergePreview.result.base.kind === "fork" ? "the fork point" : "the last merge"} (source Rev ${mergePreview.result.sourceHead}, target Rev ${mergePreview.result.targetHead}).` } : approveMergePlan ? { message: `Would approve and merge ${approveMergePlanWords(approveMergePlan.plan)}. Nothing changes on ${approveMergePlan.plan.targetName} until the person explicitly approves it.` } : proposalPlan ? { message: `Would propose merging ${proposalPlanWords(proposalPlan.plan)}. Nothing is submitted until the person approves it. Saving the proposal doesn't approve or apply the merge.` } : !got.check.ok && got.check.kind === "branch_action" ? { message: got.check.problems.join(" ") } : {}),
+            ...(liveProblem ? { message: liveProblem } : mergeProblem ? { message: mergeProblem } : mergePreview ? { message: `${mergePreview.message} Base: ${mergePreview.result.base.kind === "fork" ? "the fork point" : "the last merge"} (source Rev ${mergePreview.result.sourceHead}, target Rev ${mergePreview.result.targetHead}).` } : approveMergePlan ? { message: `Would approve and merge ${approveMergePlanWords(approveMergePlan.plan)}. Nothing changes on ${approveMergePlan.plan.targetName} until the person explicitly approves it.` } : proposalPlan ? { message: `Would propose merging ${proposalPlanWords(proposalPlan.plan)}. ${previewRule?.forReview ? "The owner allows submission without another prompt." : "Nothing is submitted until the person approves it."} Saving the proposal doesn't approve or apply the merge.` } : !got.check.ok && got.check.kind === "branch_action" ? { message: got.check.problems.join(" ") } : {}),
             ...idPart(sid, !ok),
             nothing_changed: true,
             ms: run.result.ok ? run.result.ms : 0,
           };
           if (!ok || !effectiveModelId) return withImages(body);
-          const outputHash = mergePreview
+          const outputHash = proposalPlan && previewRule?.forReview
+            ? reviewPreviewHash(boundHash, proposalPlan.plan)
+            : mergePreview
             ? mergePreviewHash(boundHash, mergePreview.result)
             : approveMergePlan
               ? approveMergePreviewHash(boundHash, approveMergePlan.plan)
@@ -4682,7 +4686,9 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
                 approval,
               },
             },
-            next: previewRule
+            next: previewRule?.forReview
+              ? "Call bim_apply_output with apply_with.args unchanged to submit for review. The owner’s rule allows this submission without another prompt."
+              : previewRule
               ? "Show the person what it does. Once authorized, call bim_apply_output with apply_with.args unchanged. This branch action may save without another prompt."
               : "Call bim_apply_output with apply_with.args unchanged to execute this branch action.",
           });
@@ -4744,6 +4750,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             ...branchRuleFields(previewRule),
             ...(approval === "ask_every_time" ? { approval_reasons: [
               ...(tier.tier === "ask_every_time" ? tier.reasons : []),
+              ...(got.change.reviewRuleChange ? [got.change.reviewRuleChange] : []),
               ...(plannedExports ? ["Saving the requested files requires approval of this exact output."] : []),
               ...(hasAnalysisWriteback ? ["Running external analysis writeback requires approval of this exact output."] : []),
             ] } : {}),
@@ -4973,6 +4980,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           let approvedMerge: Extract<AgentBranchResult, { status: "merge_into" }>["result"] | null = null;
           let approvalExtra: string | undefined;
           let approvedProposal: BranchProposalPlan | null = null;
+          let reviewGrant: BranchRuleGrant | null | undefined;
           let approvedMergePlan: BranchMergePlan | null = null;
           if (branchAction.action === "merge_into") {
             const act = branchAction;
@@ -5041,10 +5049,24 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             approvalExtra = approveMergePlanWords(planned.plan);
           } else if (branchAction.action === "propose_merge") {
             const carried = await helpers.withModel(extra, sessionArgs, async (session) => carriedBranchNames(session));
-            // The person approves the proposal as it stands now; the host saves exactly it or refuses.
+            // The host saves exactly this plan or refuses.
             const planned = await planBranchProposal(helpers, extra, normArgs.project_id, sessionArgs, true, branchAction.target);
             if (planned?.status === "refused") return json({ status: "refused", kind: "branch_action", action: "propose_merge", message: planned.message, nothing_changed: true });
             approvedProposal = planned?.plan ?? null;
+            const hash = scriptPreviewHash(got.hash, pin, run.head.modelId, run.linkedRevisions);
+            // An ordinary preview still goes to a person even if a rule was enabled since.
+            // Unattended submission pins both heads, destination and discussion version.
+            if (hash !== args.output_hash) {
+              if (!approvedProposal || reviewPreviewHash(hash, approvedProposal) !== args.output_hash ||
+                  approvedProposal.branchHead !== run.slice.revision || approvedProposal.branchId !== run.branchRef?.branchId) {
+                return json({ status: "stale_preview", kind: "branch_action", action: "propose_merge", nothing_changed: true,
+                  message: "The branch or review changed. Preview the proposal again.", next: RERUN_PREVIEW });
+              }
+              if (!args.ask_first) {
+                reviewGrant = await branchRuleFor(helpers, extra, normArgs.project_id, run.head.modelId, null, approvedProposal);
+                if (!reviewGrant) return json({ status: "refused", message: RULE_CHANGED, nothing_changed: true });
+              }
+            }
             const words = [
               ...(approvedProposal ? [proposalPlanWords(approvedProposal)] : []),
               ...(carried.length > 0 ? [`it carries work merged from ${carried.map((n) => `"${n}"`).join(", ")}`] : []),
@@ -5061,7 +5083,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             ...(approvedMergePlan ? { mergePlan: approvedMergePlan } : {}),
           });
           // #1402: a merge between branches, or a rebase of a branch, is branch work the model's branch rule may let land without asking.
-          const branchRule = !args.ask_first && eligibleBranchAction(branchAction, run) ? await branchRuleFor(helpers, extra, normArgs.project_id, run.head.modelId, approvedMerge) : undefined;
+          const branchRule = reviewGrant ?? (!args.ask_first && eligibleBranchAction(branchAction, run) ? await branchRuleFor(helpers, extra, normArgs.project_id, run.head.modelId, approvedMerge) : undefined);
           const ruleApproved: { by?: string } = {};
           const declined = await gate(helpers, server, extra, {
             tool: SCRIPT_APPLY_TOOL,
@@ -5074,7 +5096,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             ...(branchAction.action === "approve_merge" ? { approvesBranchMerge: true as const } : {}),
             tier: branchAction.action === "pull_comment" || branchAction.action === "propose_merge" || branchAction.action === "approve_merge" || branchAction.action === "close" || branchAction.action === "reopen" || branchAction.action === "merge_into" ? "ask_every_time" : "session_allowed",
             outputEvidence: { baseRevision: run.slice.revision, previewHash, outputHash: args.output_hash },
-            ...(branchAction.action === "propose_merge" ? { reasons: [BRANCH_PROPOSAL_APPROVAL_REASON] } : {}),
+            ...(branchAction.action === "propose_merge" ? { proposesBranchMerge: true as const, reasons: [BRANCH_PROPOSAL_APPROVAL_REASON] } : {}),
             ...(branchAction.action === "approve_merge" ? { reasons: [BRANCH_APPROVE_MERGE_APPROVAL_REASON] } : {}),
             ...(branchAction.action === "reopen" ? { reasons: [BRANCH_REOPEN_APPROVAL_REASON] } : {}),
             ...(branchAction.action === "close" ? { reasons: [BRANCH_CLOSE_APPROVAL_REASON] } : {}),
@@ -5115,7 +5137,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             executeSessionArgs,
             async (session) => {
               if (branchRule && (session.model().modelId !== run.head.modelId ||
-                  !(await branchRuleFor(helpers, extra, normArgs.project_id, run.head.modelId, approvedMerge)))) {
+                  !(await branchRuleFor(helpers, extra, normArgs.project_id, run.head.modelId, approvedMerge, approvedProposal)))) {
                 return { status: "refused", message: RULE_CHANGED } as const;
               }
               if (branchAction.action === "approve_merge") {
@@ -5393,7 +5415,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             ...(branchResult.branch && "thread" in branchResult && branchResult.thread === "switched" ? { routing_note: switchedThreadNote(normArgs.model_id, branchResult.branch.branchId, branchResult.branch.name) } : {}),
             ...(rebasedFrom !== undefined ? { rebased_from_revision: rebasedFrom } : {}),
           });
-          })(), ruleApproved);
+          })(), ruleApproved, reviewGrant ? REVIEW_RULE_NOTE : BRANCH_RULE_NOTE);
         }
         if (got.output.kind !== "edits") return json({ status: "refused", message: "This script makes part types; save them with bim_save_part_type.", next: NEXT_STEP.savePartTypes, nothing_changed: true });
         const revision = run.slice.revision;
@@ -6227,6 +6249,17 @@ function eligibleBranchAction(action: ScriptBranchAction, run: RunOnModel): bool
   return (action.action === "merge_into" && !action.closeSource) || action.action === "rebase" || action.action === "rebase_from_main";
 }
 
+const REVIEW_RULE_NOTE = "The model owner allows automatic review submission for this source branch. This does not approve or apply a merge.";
+
+function reviewPreviewHash(outputHash: string, plan: BranchProposalPlan): string {
+  return hashApprovalPreview({
+    outputHash, branchId: plan.branchId, branchName: plan.branchName,
+    targetId: plan.targetId ?? null, targetName: plan.targetName,
+    baseRevision: plan.baseRevision, branchHead: plan.branchHead, targetHead: plan.targetHead,
+    digests: plan.parts.map(part => part.deltaDigest), refreshes: plan.refreshes ?? null, pull: plan.pull ?? null,
+  });
+}
+
 const RULE_CHANGED = "The branch or its approval rule could not be verified again. Preview the work again. Nothing changed.";
 
 /** Whether a result is ordinary branch work the branch rule may cover: model edits only, nothing outside the model, no sign-offs or locks. */
@@ -6246,23 +6279,29 @@ async function branchRuleFor(...input: Parameters<typeof readBranchRule>): Retur
 }
 
 async function readBranchRule(helpers: ScriptToolHost, extra: unknown, projectId: string, ranOn: string | undefined,
-  merge?: { readonly source: BranchRef; readonly target: BranchRef } | null): Promise<BranchRuleGrant | null | undefined> {
+  merge?: { readonly source: BranchRef; readonly target: BranchRef } | null, review?: BranchProposalPlan | null): Promise<BranchRuleGrant | null | undefined> {
   const on = ranOn ? parseBranchModelId(ranOn) : null;
   if (ranOn && !on) return null;
   if (!on || (merge && (merge.target.modelId !== ranOn || merge.source.baseModelId !== on.baseModelId))) return undefined;
   try {
     if (!(await helpers.authorize(extra, { action: "script.run", projectId })).ok) return undefined;
     const verified = await helpers.withModel(extra, { project_id: projectId, model_id: on.baseModelId, branch: "main", level: NO_AREA }, async (main) => {
-      if (main.model().modelId !== on.baseModelId || main.branch() || branchApprovalsOf(main.model().settings) !== "none") return false;
+      if (main.model().modelId !== on.baseModelId || main.branch() || (!review && branchApprovalsOf(main.model().settings) !== "none")) return false;
       // An unsupported request or missing permission cannot prove the copy's
       // role. A merge also needs proof for the copy supplying the work.
       const answer = await main.lineageRequest({ type: "lineage_list" });
       if (answer.type !== "lineages") return undefined;
       const eligible = (id: string) => answer.lineages.some((line) =>
         line.id === id && Boolean(line.parent?.lineageId) && line.state === "open" && line.role === "proposal");
+      if (review) {
+        const source = answer.lineages.find(line => line.id === on.branchId);
+        return !!source && eligible(on.branchId) && review.branchId === source.id &&
+          review.branchName === source.name && (review.targetId === undefined || eligible(review.targetId)) &&
+          branchReviewApprovalsFor(main.model().settings, source.name) === "none";
+      }
       return eligible(on.branchId) && (!merge || eligible(merge.source.branchId));
     });
-    return verified === true ? { projectId, baseModelId: on.baseModelId, branchId: on.branchId, approvals: "none" } : verified === false ? null : undefined;
+    return verified === true ? { projectId, baseModelId: on.baseModelId, branchId: on.branchId, approvals: "none", ...(review ? { forReview: true as const } : {}) } : verified === false ? null : undefined;
   } catch (err) {
     // Unreadable rule: ask, as Main does.
     console.error("[bim-mcp] reading the branch approval rule failed; asking for approval", { modelId: on.baseModelId, err });
@@ -6272,6 +6311,7 @@ async function readBranchRule(helpers: ScriptToolHost, extra: unknown, projectId
 
 /** Fields a preview carries when its result would land under the branch rule. */
 function branchRuleFields(rule: BranchRuleGrant | null | undefined): Record<string, unknown> {
+  if (rule?.forReview) return { lands_without_approval: true, approval_rule: REVIEW_RULE_NOTE };
   return rule ? { lands_without_approval: true, approval_rule: "The owner enabled unattended work on eligible development branches with branches.setApprovals. bim_apply_output still re-runs and re-checks it." } : {};
 }
 
@@ -6336,6 +6376,7 @@ function editsProposal(
     summary: (change.branchApprovalChange === "none"
       ? "Allow unattended agent edits, deletes, merges and rebases on eligible development branches of this model, including comments and pictures on their own pull requests. Main and requests for review still require approval. "
       : change.branchApprovalChange === "each_step" ? "Require approval for every agent edit on this model’s branches. " : "") +
+      (change.reviewRuleChange ? change.reviewRuleChange + " " : "") +
       `land "${label}" (the agent's description) in model ${args.model_id} as one undo step: ${s.creates} new, ${s.edits} changed, ${s.deletes} deleted${postSteps.length ? `, then ${postSteps.join(" and ")}` : ""}`,
     tier: exports.length > 0 || hasAnalysisWriteback ? "ask_every_time" : change.tier.tier,
     outputEvidence,
@@ -6424,7 +6465,7 @@ function mismatch(args: { output_hash: string; label: string; steps: number; cha
     };
   }
   // A merge verifies this hash together with both branch heads after the server returns its read-only plan.
-  const needsMergePlan = got.output.kind === "branch_action" && (got.output.branchAction.action === "merge_into" || got.output.branchAction.action === "approve_merge");
+  const needsMergePlan = got.output.kind === "branch_action" && (got.output.branchAction.action === "propose_merge" || got.output.branchAction.action === "merge_into" || got.output.branchAction.action === "approve_merge");
   if (!needsMergePlan && scriptPreviewHash(got.hash, args.selection_context, run.head.modelId, run.linkedRevisions) !== args.output_hash) {
     return {
       status: "stale_preview",

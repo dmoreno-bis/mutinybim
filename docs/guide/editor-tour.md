@@ -469,6 +469,27 @@ To bring a branch's changes into Main, use **Propose merge to Main**.
 Main changes only when the approved parts land. If the model server does
 not merge branches yet, the editor says so.
 
+**Submit for review.** On hosted Main, a model manager can open **Branch
+approvals** and choose **Add rule**. Enter the source name and choose
+**Ask each time** or **Auto-submit**. Add exceptions first. In this example,
+`work/private` still asks, and agents can submit `work/lighting` without a
+prompt. Select **Save rules** to apply both choices.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/branch-approvals-dark.png">
+  <img alt="Branch approvals asks for work/private before allowing automatic submission from work/*" src="images/branch-approvals-light.png" width="512">
+</picture>
+
+Names are case-sensitive. `*` matches any text including slashes, and `?`
+matches one character. The first matching rule wins. Unmatched branches
+ask each time. Only open development branches qualify.
+
+With **Auto-submit**, new saves update the open review and rerun its checks.
+Comments stay in place. Reviewers must approve the updated work before it
+can land on Main. A draft, a closed review or a failed check for access
+will not update automatically. The setting for ordinary agent edits is
+separate.
+
 **Versions.** **Manage › Versions & sign-off › Versions** lists saved
 versions and issued sets. Type a name (for example "Before VE") and press
 **Save version**. **New branch from this version** starts a branch there.
