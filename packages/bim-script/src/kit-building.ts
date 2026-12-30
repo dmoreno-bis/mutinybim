@@ -7055,7 +7055,10 @@ export const equipment = {
       control_type: "electrical.control_type",
       emergency_mode: "electrical.control_emergency_mode",
     };
-    const applyControlValues = (partId: string, candidate: Record<string, string | number | boolean>): void => {
+    // A script can catch a refusal. Validate the whole zone before staging
+    // the first change so a later override cannot leave an earlier switch reassigned.
+    const edits: Command[] = [];
+    const planControlValues = (partId: string, candidate: Record<string, string | number | boolean>): void => {
       const split = onWorkingIfAny(ctx, (m) => {
         const part = m.elements[partId];
         if (!part) throw new ScriptRunError(`equipment.controlZone: element "${partId}" was not found. Make sure "part" is in reads.kinds.`);
@@ -7087,10 +7090,10 @@ export const equipment = {
       })) {
         throw new ScriptRunError(`equipment.controlZone cannot update the saved control override on "${partId}". Reconnect to a server that supports part pack values.`);
       }
-      if (Object.keys(split.instance).length > 0) ctx.edit({ type: "set_parameters", id: partId, scope: "instance", values: split.instance });
+      if (Object.keys(split.instance).length > 0) edits.push({ type: "set_parameters", id: partId, scope: "instance", values: split.instance });
       const needsPackForSwitchLeg = split.instance.switch_leg === undefined && split.pack["electrical.switch_leg"] !== undefined;
       if (Object.keys(split.pack).length > 0 && (canWritePackValues || needsPackForSwitchLeg)) {
-        ctx.edit({ type: "set_element_values", elementIds: [partId], values: split.pack });
+        edits.push({ type: "set_element_values", elementIds: [partId], values: split.pack });
       }
     };
     // Check all supplies before staging any controller or load edits. The slice
@@ -7115,16 +7118,16 @@ export const equipment = {
     });
     for (const c of spec.controllers) {
       const id = idOf(c);
-      applyControlValues(id, { switch_leg: leg, ...(spec.protocol ? { control_type: spec.protocol } : {}) });
+      planControlValues(id, { switch_leg: leg, ...(spec.protocol ? { control_type: spec.protocol } : {}) });
     }
     for (const { id, packState } of loads) {
-      applyControlValues(id, {
+      planControlValues(id, {
         switch_leg: leg,
         ...(spec.protocol ? { control_type: spec.protocol } : {}),
         ...(spec.emergencyMode !== undefined ? { emergency: spec.emergencyMode !== "none", emergency_mode: spec.emergencyMode } : {}),
       });
       if (packState) {
-        ctx.edit({
+        edits.push({
           type: "set_element_values",
           elementIds: [id],
           values: {
@@ -7134,5 +7137,6 @@ export const equipment = {
         });
       }
     }
+    for (const command of edits) ctx.edit(command);
   },
 };
