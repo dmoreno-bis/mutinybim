@@ -1,8 +1,48 @@
 'use client'
 
-import { Suspense, createElement, lazy, useEffect, useRef, useSyncExternalStore, type ComponentType, type LazyExoticComponent, type ReactNode } from 'react'
+import { Suspense, createElement, lazy, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ComponentType, type LazyExoticComponent, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { isStaleChunkError } from './editor/contributions/chunk-error'
+
+export type ClientOnlyIdleKind = 'panel' | 'sheet'
+
+export interface PendingClientOnlyCounts {
+  readonly panel: number
+  readonly sheet: number
+}
+
+const ZERO_PENDING: PendingClientOnlyCounts = { panel: 0, sheet: 0 }
+let pendingCounts: PendingClientOnlyCounts = ZERO_PENDING
+const pendingListeners = new Set<() => void>()
+
+function adjustPending(kind: ClientOnlyIdleKind, delta: 1 | -1): void {
+  const next = Math.max(0, pendingCounts[kind] + delta)
+  if (next === pendingCounts[kind]) return
+  pendingCounts = { ...pendingCounts, [kind]: next }
+  for (const listener of pendingListeners) listener()
+}
+
+function subscribePending(listener: () => void): () => void {
+  pendingListeners.add(listener)
+  return () => {
+    pendingListeners.delete(listener)
+  }
+}
+
+/** Counts of currently suspended `clientOnly` chunks (panels and sheets) for editor idle reporting. */
+export function usePendingClientOnly(): PendingClientOnlyCounts {
+  return useSyncExternalStore(subscribePending, () => pendingCounts, () => ZERO_PENDING)
+}
+
+const useClientLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
+
+function PendingFallback({ kind, render }: { readonly kind: ClientOnlyIdleKind; readonly render: () => ReactNode }): ReactNode {
+  useClientLayoutEffect(() => {
+    adjustPending(kind, 1)
+    return () => adjustPending(kind, -1)
+  }, [kind])
+  return render()
+}
 
 /**
  * A part of the editor that loads on demand and only in the browser (it needs
@@ -18,6 +58,8 @@ export interface ClientOnlyOptions<P extends object = object> {
   readonly loading?: () => ReactNode
   /** For a mounted tool with its own request state, return how to dismiss the active request, or null while idle. */
   readonly activeRequest?: (props: P) => (() => void) | null
+  /** Busy bucket reported while this chunk is suspended (`'panel'` by default, `'sheet'` for drawing canvases). */
+  readonly idleKind?: ClientOnlyIdleKind
 }
 
 type Loaded<P> = ComponentType<P> | { readonly default: ComponentType<P> }
@@ -141,11 +183,12 @@ export function clientOnly<P extends object>(load: () => Promise<Loaded<P>>, opt
     }
   }
   const loading = options.loading ?? (() => null)
+  const idleKind: ClientOnlyIdleKind = options.idleKind ?? 'panel'
   function ClientOnly(props: P) {
     // Null on the server and while the page hydrates.
     const Part = useSyncExternalStore(subscribe, () => part, () => null)
     if (!Part) return loading()
-    return createElement(Suspense, { fallback: loading() }, createElement(Part as ComponentType<P>, props))
+    return createElement(Suspense, { fallback: createElement(PendingFallback, { kind: idleKind, render: loading }) }, createElement(Part as ComponentType<P>, props))
   }
   return ClientOnly
 }
