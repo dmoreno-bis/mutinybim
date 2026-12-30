@@ -24,7 +24,7 @@ export function devServerPolicyContext(modelServer: string, fetchImpl: Fetch = f
   const origin = devServerOrigin(modelServer);
   if (!origin) return undefined;
   return async (_extra, { projectId, modelId }): Promise<PolicyContext> => {
-    const baseModelId = parseBranchModelId(modelId)?.mainModelId ?? modelId;
+    const baseModelId = parseBranchModelId(modelId)?.baseModelId ?? modelId;
     const effectiveProjectId = projectId && projectId !== "local" ? projectId : baseModelId;
     const scopeKey = effectiveProjectId ? `project:${effectiveProjectId}` : `model:${modelId}`;
     const url = `${origin}${ROUTE}?projectId=${encodeURIComponent(effectiveProjectId)}&modelId=${encodeURIComponent(modelId)}`;

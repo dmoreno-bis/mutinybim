@@ -64,7 +64,9 @@ function beamFrame(opts: { readonly includeCode?: boolean; readonly beamClassId?
       title: "Structural Code of Record",
       value: "IBC 2024",
       status: "recorded",
-      rationale: "Synthetic test",
+      reasoning: "Synthetic test",
+      decidedBy: "Test Engineer",
+      confidence: "high",
       inputs: [
         { key: "instrument", value: "IBC" },
         { key: "edition", value: "2024" },

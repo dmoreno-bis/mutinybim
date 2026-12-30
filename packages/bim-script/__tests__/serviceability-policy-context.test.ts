@@ -114,7 +114,9 @@ function configuredFrame(opts: {
       title: "Structural Code of Record (Synthetic)",
       value: "IBC 2024",
       status: "recorded",
-      rationale: "Synthetic test project code of record",
+      reasoning: "Synthetic test project code of record",
+      decidedBy: "Test Engineer",
+      confidence: "high",
       inputs: [
         { key: "instrument", value: "IBC" },
         { key: "edition", value: "2024" },
@@ -147,7 +149,7 @@ const SERVICEABILITY_SCHEDULE: ScheduleDefinitionV2 = {
   display: { textSizeMm: 2.3, emptyText: "NONE" },
 };
 
-function textCell(col: { readonly type: string; readonly values: readonly unknown[] } | undefined, idx: number): string | null {
+function textCell(col: { readonly type: string; readonly values: ArrayLike<unknown> } | undefined, idx: number): string | null {
   return col?.type === "text" ? (col.values[idx] as string | null) : null;
 }
 
@@ -354,7 +356,7 @@ describe("Structural serviceability via shared PolicyContext across Inspector, S
         ctx.report("all", {
           svcStatus: svc.beams[0]?.status,
           schedStatus: sched.rows.find((r) => r.element === BEAM_B2)?.cells.status,
-          lintCount: report.findings.filter((f) => f.elementIds.includes(BEAM_B2)).length,
+          lintCount: (report.findings ?? []).filter((f) => f.elementIds.includes(BEAM_B2)).length,
         });
       },
     });
