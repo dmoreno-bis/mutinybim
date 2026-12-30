@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { drapedImagery } from "./site-imagery";
 import { VisibleInstances } from "./visible-instances";
 import { isInstancedMesh, isLine, isMaterial, isMesh, isPoints } from "./scene-objects";
 import {
@@ -9,10 +10,8 @@ import {
   materialOf,
   orientedMassingBox,
   parseHexColor,
-  querySurfaceElevation,
   querySurfaceElevations,
   recordsOfKinds,
-  siteImageryCorners,
   siteOf,
   visualAssetOf,
   withElementReads,
@@ -50,8 +49,6 @@ export type { SiteContextVisibility } from "./atmosphere-controller";
 export const SITE_CONTEXT_GROUP_NAME = "mutinybim-site-context";
 
 const DEG_TO_RAD = Math.PI / 180;
-/** Vertical lift (mm) applied to terrain-draped imagery to prevent Z-fighting with ground triangles. */
-const IMAGERY_LIFT_MM = 25;
 const MIN_IMAGERY_SEGMENTS = 8;
 const MAX_IMAGERY_SEGMENTS = 64;
 const IMAGERY_TARGET_STEP_M = 4;
@@ -599,59 +596,7 @@ export class SiteContextRenderer {
       clamp(Math.ceil((spanYMm * MM) / IMAGERY_TARGET_STEP_M), MIN_IMAGERY_SEGMENTS, MAX_IMAGERY_SEGMENTS),
     );
 
-    const cols = segX + 1;
-    const rows = segY + 1;
-    const vertexCount = cols * rows;
-    const positions = new Float32Array(vertexCount * 3);
-    const uvs = new Float32Array(vertexCount * 2);
-
-    // The picture's bottom-left corner and its two edge vectors (turned by `rotationDeg`).
-    const corners = siteImageryCorners(drape);
-    const ux = corners.br.x - corners.bl.x;
-    const uy = corners.br.y - corners.bl.y;
-    const vx = corners.tl.x - corners.bl.x;
-    const vy = corners.tl.y - corners.bl.y;
-    let vCursor = 0;
-    for (let iy = 0; iy < rows; iy++) {
-      const v = iy / segY;
-      for (let ix = 0; ix < cols; ix++) {
-        const u = ix / segX;
-        const xMm = corners.bl.x + u * ux + v * vx;
-        const yMm = corners.bl.y + u * uy + v * vy;
-        const sample = querySurfaceElevation(model.elements, xMm, yMm, { includeSlope: false });
-        const zMm = (sample ? sample.elevationMm : 0) + IMAGERY_LIFT_MM;
-        const [sx, sy, sz] = kernelToScene(xMm, yMm, zMm);
-
-        const pOff = vCursor * 3;
-        positions[pOff] = sx;
-        positions[pOff + 1] = sy;
-        positions[pOff + 2] = sz;
-
-        const uvOff = vCursor * 2;
-        uvs[uvOff] = u;
-        uvs[uvOff + 1] = v;
-        vCursor += 1;
-      }
-    }
-
-    const indices: number[] = [];
-    for (let iy = 0; iy < segY; iy++) {
-      for (let ix = 0; ix < segX; ix++) {
-        const a = iy * cols + ix;
-        const b = a + 1;
-        const c = (iy + 1) * cols + ix;
-        const d = c + 1;
-        // Upward (+Y) outward winding in scene coordinates (X east, Y up, Z south)
-        indices.push(a, b, d, a, d, c);
-      }
-    }
-
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-    geometry.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
-    geometry.setIndex(indices);
-    geometry.computeVertexNormals();
-
+    const geometry = drapedImagery(model, drape, segX, segY);
     const opacity =
       drape.opacity !== undefined && Number.isFinite(drape.opacity)
         ? clamp(drape.opacity, 0.01, 1)
