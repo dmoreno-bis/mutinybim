@@ -199,7 +199,7 @@ const CropBox3dOverlay = dynamic(() => import('./views-sheets/CropBox3dOverlay')
 })
 import type { SaveLabel } from './PartProperties'
 import { LoadingLine } from './LoadingLine'
-import { DEFAULT_ROUTE, routeFittings, routeSize, systemKindsFor, type ExistingSystem, type RouteChoices } from './route-config'
+import { DEFAULT_ROUTE, routeFittings, routeSize, routeStartIn, systemKindsFor, type ExistingSystem, type RouteChoices } from './route-config'
 import { choicesWithDefaults } from './route-defaults'
 import { useRoofOff } from './use-roof-off'
 import { useVisualStyle } from './use-visual-style'
@@ -688,6 +688,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     if (routeChoicesTouchedRef.current) return
     setRouteChoices((c) => rows.reduce((acc, r) => (r.effective ? choicesWithDefaults(acc, r.domain, r.effective) : acc), c))
   })
+  useEffect(() => setRouteChoices((c) => routeStartIn(c, unitSystem)), [unitSystem])
   /** Id a new system gets when the next route creates it (kept while you draw, so retries make one system). */
   const [newSystemId, setNewSystemId] = useState(() => newElementId('sys'))
   const [routePoints, setRoutePoints] = useState(0)
@@ -2516,7 +2517,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     () => (tool === 'route' ? systemRecords.flatMap((el) => (el.kind === 'mep_system' ? [{ id: el.id, name: el.name, kind: el.systemKind, domain: el.domain, ...(el.design ? { design: el.design } : {}) }] : [])) : []),
     [systemRecords, tool],
   )
-  const routeSizeOrReason = useMemo(() => routeSize(routeChoices), [routeChoices])
+  const routeSizeOrReason = useMemo(() => routeSize(routeChoices, unitSystem), [routeChoices, unitSystem])
   // In a saved view, new work goes on the view's own model level unless you pick another (a view opened on a sheet too).
   const sheetOpenedView = model && sheetModelView ? model.elements[sheetModelView] : undefined
   const levelView = openView ?? (sheetOpenedView?.kind === 'view' && !sheetOpenedView.deleted ? sheetOpenedView : null)
@@ -2715,7 +2716,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       return
     }
     const slope = pick.slopeInPerFt !== undefined ? slopeChoiceOf(pick.slopeInPerFt) : ''
-    chooseRoute({ ...base, elevationFt: String(Math.round((pick.elevationMm / MM_PER_FT) * 10000) / 10000), ...(slope ? { slopeInPerFt: slope } : {}) })
+    chooseRoute({ ...base, elevationFt: String(Math.round((pick.elevationMm / MM_PER_FT) * 1e7) / 1e7), ...(slope ? { slopeInPerFt: slope } : {}) })
     setPlaceLevel(pick.levelId)
     setToolHint(`Inherited from the ${pick.label}: ${feetInches(pick.elevationMm)}${pick.element ? ', its size and system' : ''}${slope ? ` and ${slope}" per ft` : ''}. Click where the route starts.`)
   }, [routeChoices, chooseRoute])
@@ -4498,6 +4499,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       tool === 'route'
         ? {
             choices: { ...routeChoices, system: routeSystem },
+            units: unitSystem,
             onChange: chooseRoute,
             systems,
             catalog: routeCatalog,
@@ -6984,7 +6986,7 @@ export function resolveCreateSimilarRoute(
           ? el.start.z
           : Math.round(((el.start.z + el.end.z) / 2) * 1000) / 1000
         : el.position.z
-  const elevationFt = String(Math.round((sourceElevationMm / MM_PER_FT) * 10000) / 10000)
+  const elevationFt = String(Math.round((sourceElevationMm / MM_PER_FT) * 1e7) / 1e7)
   return {
     choices: { ...base, elevationFt },
     levelId: el.levelId,
