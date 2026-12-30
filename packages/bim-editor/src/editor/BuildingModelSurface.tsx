@@ -5,7 +5,7 @@ import { ProjectBar, ToolDock, ToolTray } from './ribbon/Studio'
 import { WorkspaceBand, WorkspaceProvider } from './layout/Workspace'
 import { confirmedExportSource } from './export-3d/saved-export-source'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactElement } from 'react'
-import { clientOnly as dynamic, usePendingClientOnly } from '@permitzip/bim-editor/client-only'
+import { clientOnly as dynamic, ClientOnlyScope, usePendingClientOnly } from '@permitzip/bim-editor/client-only'
 import { useEditorNavigation } from '@permitzip/bim-editor/host'
 import { toast } from 'sonner'
 import type { SampledCameraPose } from '@permitzip/bim-kernel'
@@ -446,7 +446,11 @@ function ModelToolDock({ store, ...props }: Omit<ComponentProps<typeof ToolDock>
   return <ToolDock {...props} focus={focus} />
 }
 
-export function BuildingModelSurface({ projectId, projectName, projectNumber, userName, userId, initialView, preferInitial3D, initialSheetNumber, initialHubSection, workspaceActions, openViewId, sidebarShortcuts, onSignOut, onOpenedNewWindow, onBranchChange, reviewGuide, branchReview, compareMergeItems, publishedReview, onClosePublishedReview, onPublishedReviewDetails, publishedReviewDetailsLabel }: Props) {
+export function BuildingModelSurface(props: Props) {
+  return <ClientOnlyScope><EditorSurfaceContent {...props} /></ClientOnlyScope>
+}
+
+function EditorSurfaceContent({ projectId, projectName, projectNumber, userName, userId, initialView, preferInitial3D, initialSheetNumber, initialHubSection, workspaceActions, openViewId, sidebarShortcuts, onSignOut, onOpenedNewWindow, onBranchChange, reviewGuide, branchReview, compareMergeItems, publishedReview, onClosePublishedReview, onPublishedReviewDetails, publishedReviewDetailsLabel }: Props) {
   const host = useEditorHost()
   const { openConfig: openModelConfig, getAccessToken } = host.session
   const referencesPort = host.data.references

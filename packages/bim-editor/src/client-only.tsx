@@ -1,6 +1,6 @@
 'use client'
 
-import { Suspense, createElement, lazy, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ComponentType, type LazyExoticComponent, type ReactNode } from 'react'
+import { Suspense, createContext, createElement, lazy, useContext, useState, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ComponentType, type LazyExoticComponent, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { isStaleChunkError } from './editor/contributions/chunk-error'
 
@@ -12,35 +12,46 @@ export interface PendingClientOnlyCounts {
 }
 
 const ZERO_PENDING: PendingClientOnlyCounts = { panel: 0, sheet: 0 }
-let pendingCounts: PendingClientOnlyCounts = ZERO_PENDING
-const pendingListeners = new Set<() => void>()
-
-function adjustPending(kind: ClientOnlyIdleKind, delta: 1 | -1): void {
-  const next = Math.max(0, pendingCounts[kind] + delta)
-  if (next === pendingCounts[kind]) return
-  pendingCounts = { ...pendingCounts, [kind]: next }
-  for (const listener of pendingListeners) listener()
-}
-
-function subscribePending(listener: () => void): () => void {
-  pendingListeners.add(listener)
-  return () => {
-    pendingListeners.delete(listener)
+function createPendingStore() {
+  let counts = ZERO_PENDING
+  const listeners = new Set<() => void>()
+  return {
+    snapshot: () => counts,
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    adjust(kind: ClientOnlyIdleKind, delta: 1 | -1) {
+      const next = Math.max(0, counts[kind] + delta)
+      if (next === counts[kind]) return
+      counts = { ...counts, [kind]: next }
+      for (const listener of listeners) listener()
+    },
   }
 }
 
-/** Counts of currently suspended `clientOnly` chunks (panels and sheets) for editor idle reporting. */
+const PendingContext = createContext(createPendingStore())
+
+/** Keep a second editor or an unrelated lazy tool from holding this surface busy. */
+export function ClientOnlyScope({ children }: { readonly children: ReactNode }) {
+  const [store] = useState(createPendingStore)
+  return <PendingContext.Provider value={store}>{children}</PendingContext.Provider>
+}
+
+/** Counts of suspended panels and sheets inside the nearest editor surface. */
 export function usePendingClientOnly(): PendingClientOnlyCounts {
-  return useSyncExternalStore(subscribePending, () => pendingCounts, () => ZERO_PENDING)
+  const store = useContext(PendingContext)
+  return useSyncExternalStore(store.subscribe, store.snapshot, () => ZERO_PENDING)
 }
 
 const useClientLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
 
 function PendingFallback({ kind, render }: { readonly kind: ClientOnlyIdleKind; readonly render: () => ReactNode }): ReactNode {
+  const store = useContext(PendingContext)
   useClientLayoutEffect(() => {
-    adjustPending(kind, 1)
-    return () => adjustPending(kind, -1)
-  }, [kind])
+    store.adjust(kind, 1)
+    return () => store.adjust(kind, -1)
+  }, [kind, store])
   return render()
 }
 

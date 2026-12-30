@@ -5,7 +5,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { asElementId, asRevision, DEFAULT_SETTINGS, DOCUMENT_ZONE, type ModelState, type Sheet, type ViewElement, type Viewport } from '@permitzip/bim-kernel'
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
 import { MutinyThemeProvider } from '@permitzip/bim-ui'
-import { clientOnly, usePendingClientOnly } from '../src/client-only'
+import { clientOnly, ClientOnlyScope, usePendingClientOnly } from '../src/client-only'
 import { BuildingModelSurface } from '../src/editor/BuildingModelSurface'
 import { useFontsReady } from '../src/editor/use-fonts-ready'
 import { loadAddOns } from '../src/contracts/building-model/add-ons'
@@ -340,6 +340,24 @@ describe('usePendingClientOnly', () => {
     const counts = usePendingClientOnly()
     return <span data-testid="pending-counts">{`${counts.panel}:${counts.sheet}`}</span>
   }
+
+  it('isolates pending work across two simultaneous editor surfaces', async () => {
+    const gate = deferred<{ default: () => ReactElement }>()
+    const Panel = clientOnly(() => gate.promise, { ssr: false })
+    render(
+      <>
+        <ClientOnlyScope><PendingProbe /><Panel /></ClientOnlyScope>
+        <ClientOnlyScope><PendingProbe /></ClientOnlyScope>
+      </>,
+    )
+    const counts = () => screen.getAllByTestId('pending-counts').map(node => node.textContent)
+    await waitFor(() => expect(counts()).toEqual(['1:0', '0:0']))
+    await act(async () => {
+      gate.resolve({ default: () => <div /> })
+      await gate.promise
+    })
+    await waitFor(() => expect(counts()).toEqual(['0:0', '0:0']))
+  })
 
   it('tracks suspended panel and sheet chunks and clears once resolved', async () => {
     const panelGate = deferred<{ default: () => ReactElement }>()
