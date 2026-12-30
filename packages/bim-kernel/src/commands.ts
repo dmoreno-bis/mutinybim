@@ -442,6 +442,8 @@ export const serverCommandSchemas = strictCommands([
       baseRevision: z.number().int().min(0),
       parentBranchId: z.string().min(1).max(64).optional(),
     }).optional(),
+    /** Reviewed merge reversal (#1488): the historical Main merge revision this reversal branch commit undoes. */
+    reversesRevision: z.number().int().min(1).optional(),
   }),
   /** Publish approved wording for an internal determination note, on the host's exact reviewed revision. */
   z.object({
@@ -452,6 +454,8 @@ export const serverCommandSchemas = strictCommands([
   /** One chunk of a linked model's import on a new branch (import/apply.ts); the records come in `CommandContext.importLanding`. */
   z.object({
     type: z.literal("import_elements"),
+    /** Only the first committed chunk starts a whole-import undo. The later import record also has chunk 1. */
+    startsImport: z.literal(true).optional(),
     sourceId: z.string().min(1).max(200),
     label: z.string().trim().min(1).max(160),
     chunk: z.number().int().min(1),
