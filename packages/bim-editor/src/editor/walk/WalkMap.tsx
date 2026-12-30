@@ -40,7 +40,9 @@ function labelAt(pin: Vec2, taken: Vec2[]) {
     const angle = i * Math.PI / 4
     const distance = 28 * Math.ceil(i / 8)
     const x = pin.x + distance * Math.cos(angle), y = pin.y + distance * Math.sin(angle)
-    if (Math.hypot(x, y) > 94) continue
+    // Keep the initials and off-map pointer clear of the north marker
+    // and the floor pill, including on the smallest map.
+    if (Math.hypot(x, y) > 94 || Math.hypot(x, y + 109) < 30 || y > 65) continue
     if (taken.every(p => Math.hypot(p.x - x, p.y - y) >= 26)) return { x, y }
   }
   return pin

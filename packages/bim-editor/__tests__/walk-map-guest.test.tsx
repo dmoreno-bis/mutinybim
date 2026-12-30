@@ -16,3 +16,20 @@ test('map pins use guest initials and keep the guest label in the accessible nam
   expect(pins.map(p => p.querySelector('text')?.textContent)).toEqual(['AL', 'J', 'AL'])
   expect(pins.map(p => Boolean(p.querySelector('circle[stroke-dasharray]')))).toEqual([true, true, false])
 })
+
+test('north and south peer initials leave room for the compass and floor badge', () => {
+  const at = { x: 0, y: 0, z: 0 }
+  const others = [-1, 1].map(y => ({ name: 'A Lee', at: { ...at, y: y * 40000 }, floor: null, connection: String(y) }))
+  const viewer = { onWalkMap: (publish: (frame: WalkMapFrame) => void) => { publish({ at, others, heading: 0, plan: null }) } } as unknown as ModelViewer3D
+  render(<WalkMap viewer={viewer} />)
+  const labels = screen.getAllByTestId('walk-map-peer').map(pin => {
+    const pos = pin.querySelector('text')?.parentElement?.getAttribute('transform') ?? ''
+    return pos.slice('translate('.length, -1).split(' ').map(Number)
+  })
+  const [[sx = 0, sy = 0] = [], [nx = 0, ny = 0] = []] = labels
+  expect(sy).toBeGreaterThan(0)
+  expect(sy + 12.5).toBeLessThanOrEqual(85)
+  expect(ny).toBeLessThan(0)
+  expect(Math.hypot(nx, ny + 109)).toBeGreaterThan(23)
+  expect(Math.hypot(sx, sy)).toBeGreaterThan(26)
+})
