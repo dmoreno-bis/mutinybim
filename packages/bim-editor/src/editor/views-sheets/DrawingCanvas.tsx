@@ -867,6 +867,7 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
     toStored,
     storedPerPaperMm: drawFrame ? drawFrame.scale : 1,
     reachMm: snapReach,
+    sheetGuides: grid,
     trackBaseDeg,
     anchors: snaps,
     graphicsIndex,
@@ -1677,7 +1678,7 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
       else {
         e.preventDefault()
         if (tool === 'line' || tool === 'rect') e.currentTarget.setPointerCapture(e.pointerId)
-        draftInput.down(at)
+        draftInput.down(at, e.altKey)
       }
       return
     }
@@ -1874,7 +1875,7 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
       if (plineSketch) setPlineSketch((cur) => (cur ? { ...cur, hover: hit?.at ?? at } : cur))
       return
     }
-    draftInput.move(at)
+    draftInput.move(at, e.altKey)
     if (!drag) {
       if (activeSnap) setActiveSnap(null)
       return
@@ -2090,7 +2091,7 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
     if (!d) {
       if (draftInput.active) {
         const at = paperOf(e)
-        if (at) draftInput.up(at)
+        if (at) draftInput.up(at, e.altKey)
       }
       return
     }
