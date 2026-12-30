@@ -76,6 +76,25 @@ describe("bim-script branches kit (#672)", () => {
     expect(check("demo~br-opt-a", "br-opt-b")).toBe(true);
   });
 
+  it.each([
+    [{ form: "Option A" }, /Unknown branches.create option "form".*did you mean "from"/],
+    [{ fromRevison: 2 }, /Unknown branches.create option "fromRevison".*did you mean "fromRevision"/],
+  ] as const)("refuses a misspelled fork point instead of using the current head (%j)", async (options, error) => {
+    const script = defineScript({
+      kind: "layout",
+      reads: {},
+      parameters: {},
+      run(ctx) {
+        branches.create(ctx, { name: "Canopy", ...options });
+      },
+    });
+    await expect(runScript(script, {
+      slice: sliceModel(baseModel(), {}, [], [], {}, { branch: null, branches: KNOWN_BRANCHES }),
+      values: {},
+      scriptHash: "sha256:fork-options",
+    })).rejects.toThrow(error);
+  });
+
   it("emits kind: branch_action for create, checkout, and proposeMerge and passes parse + check", async () => {
     const createScript = defineScript({
       kind: "layout",
@@ -191,6 +210,22 @@ describe("bim-script branches kit (#672)", () => {
       label: "Rebase current branch from Main",
       branchAction: { action: "rebase_from_main" },
     });
+  });
+
+  it("emits an exact-id reopen and refuses Main, display names and composite ids", async () => {
+    const reopen = (target: string) => runScript(
+      defineScript({ kind: "layout", reads: {}, parameters: {}, run: ctx => branches.reopen(ctx, { target }) }),
+      { slice: sliceModel(baseModel(5), {}, [], [], {}, { branch: null, branches: KNOWN_BRANCHES }), values: {}, scriptHash: "sha256:branch-reopen" },
+    );
+    const result = await reopen(" br-opt-a ");
+    expect(parseScriptOutput(result)).toEqual({
+      kind: "branch_action", label: 'Reopen branch "br-opt-a"', branchAction: { action: "reopen", target: "br-opt-a" },
+    });
+    for (const target of ["MAIN", "other~br-opt-a", "Option A"]) {
+      await expect(reopen(target)).rejects.toThrow(/closed branch id/i);
+      expect(() => parseScriptOutput({ ...result, branchAction: { action: "reopen", target } })).toThrow();
+    }
+    expect(searchReference("reopen branch", 3).map(h => h.name)).toContain("branches.reopen");
   });
 
   describe("branches.close (#1244)", () => {

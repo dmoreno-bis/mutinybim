@@ -1,10 +1,11 @@
 import { boundsRooms, hostLineOf, measuredPlanRings, openingSillMm, type BimElement, type FieldProvider, type FieldWriter, type Vec2 } from "@permitzip/bim-kernel";
 import { treatmentRow } from "./acoustic-treatment";
+import { COMPONENT_CATEGORY_FIELD, COMPONENT_ROOM_FIELD, COMPONENT_ROOM_ID_FIELD, componentRoom, roomLabel } from "./ffe-schedule";
 import { ARCHITECTURE_CLASSES } from "./classes";
 import { isPocketDoor, resolveDoorHanding, resolveDoorOperation, resolveDoorSide } from "./graphics";
 import { asRailing, railingCompliance, railingSpec } from "./railing";
 import { asSweep, sweepLengthMm, sweepSectionSize } from "./sweep";
-import { FIRE_RESISTANCE_RATING, writtenFireRating } from "./ratings";
+import { scheduleFireRatingText } from "./ratings";
 import { valueOf } from "./values";
 
 /**
@@ -89,13 +90,16 @@ export const ARCHITECTURE_FIELD_PROVIDER: FieldProvider = {
       writer: locked("Set the fire rating on the type or in Properties."),
       group: "Ratings",
       deps: READS_TYPE,
-      read: (el, ctx) => {
-        // Typed text that doesn't read as a rating prints as typed, marked, so it can't pass for a door with none.
-        const written = writtenFireRating(ctx.elements, el, "schedule");
-        if (written === null) return null;
-        if ("raw" in written) return `${written.raw} (not read)`;
-        return FIRE_RESISTANCE_RATING.format?.(written.hours) ?? `${written.hours} h`;
-      },
+      read: (el, ctx) => scheduleFireRatingText(ctx.elements, el),
+    },
+    { path: COMPONENT_CATEGORY_FIELD, label: "Category", classes: ["arch.component"], valueType: "text", writer: locked("Place it again as another category to change this."), group: "Identity", read: (el) => (el.kind === "component" ? textOrNull(el.category) : null) },
+    {
+      path: COMPONENT_ROOM_FIELD, label: "Room (by location)", classes: ["arch.component"], valueType: "text", writer: locked("Worked out from where it stands. Move it to change this."), group: "Location",
+      deps: { elementKinds: ["space", "level"] }, read: (el, ctx) => { const room = componentRoom(ctx.elements, el); return room ? roomLabel(room) : null; },
+    },
+    {
+      path: COMPONENT_ROOM_ID_FIELD, label: "Room ID (by location)", classes: ["arch.component"], valueType: "element", writer: locked("Worked out from where it stands. Move it to change this."), group: "Location",
+      deps: { elementKinds: ["space", "level"] }, read: (el, ctx) => componentRoom(ctx.elements, el)?.id ?? null,
     },
     { path: "type", label: "Type", classes: ARCHITECTURE_CLASS_IDS, valueType: "text", writer: locked("Pick another type in Properties."), group: "Identity", deps: READS_TYPE, read: (el, ctx) => typeNameOf(el, ctx.elements) },
     { path: "function", label: "Wall function", classes: ["arch.wall"], valueType: "text", writer: locked("Set the wall function on the type."), group: "Identity", deps: READS_TYPE, read: (el, ctx) => enumWords(valueOf(el, ctx.elements, WALL_FUNCTION_KEY)) },

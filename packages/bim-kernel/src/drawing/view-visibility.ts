@@ -2,6 +2,7 @@ import { disciplineCovers, disciplineDef, disciplineListCovers } from "../discip
 import { DEFAULT_CUT_HEIGHT_MM, DEFAULT_RCP_CUT_HEIGHT_MM, resolveViewProps } from "../documents";
 import { modelLevels, viewFloorMm, viewLevelNames, viewModelLevel } from "../levels";
 import { levelOf } from "../fields/providers/level-room";
+import { disciplineDraws } from "../import/imported-disciplines";
 import { DOCUMENT_ZONE, forEachPartitionMember, partitionMembers, partitionOf } from "../partition";
 import { displayContextOf, displayResolver, type DisplayContext, type DisplayResolver, type ElementDisplay } from "../organization/model";
 import { phaseStandingOf, type PhaseStanding } from "../organization/standing";
@@ -25,12 +26,12 @@ export function organizationDisplay(model: ModelState, view: Pick<ViewElement, "
   return displayResolver(model, displayContextOf(view));
 }
 
-/** The view discipline's default tone for an element; shared by printed and live 3D views. */
-export function disciplineTone(view: Pick<ViewElement, "props">, el: BimElement): "ink" | "halftone" {
+/** The view discipline's default tone for an element; shared by printed and live 3D views. `elements` holds the element's type, which can say whose it is. */
+export function disciplineTone(elements: ModelState["elements"], view: Pick<ViewElement, "props">, el: BimElement): "ink" | "halftone" {
   const discipline = view.props?.discipline;
   if (!discipline) return "ink";
   // A view of a parent discipline (Fire protection) keeps its children (fire alarm and the rest) in ink.
-  return disciplineCovers(discipline, partitionOf(el).discipline) ? "ink" : "halftone";
+  return disciplineDraws(discipline, elements, el) ? "ink" : "halftone";
 }
 
 const SHOWN: ElementDisplay = Object.freeze({ visible: true, halftone: false, dashed: false });
@@ -55,7 +56,7 @@ export function viewElementDisplay(model: Pick<ModelState, "elements" | "connect
     const look = elementLook({ elements }, view, el);
     if (!look.visible) return HIDDEN;
     // An explicit category tone wins; otherwise the view's discipline leaves the others as halftone context.
-    if (own.halftone || lookTone(look, disciplineTone(view, el)) !== "halftone") return own;
+    if (own.halftone || lookTone(look, disciplineTone(elements, view, el)) !== "halftone") return own;
     return own.dashed ? DASHED_HALFTONE : HALFTONE;
   };
 }
@@ -71,14 +72,31 @@ export function organizationStanding(model: ModelState, view: Pick<ViewElement, 
  * `DisciplineDef.underlay`). Another discipline's equipment stays, halftone,
  * because the plan's own work connects to it. An element with no partition,
  * or of a discipline this model's set doesn't register, is never left out.
+ * A view that sets the run's category to halftone (`categoryOverrides`) has
+ * asked to see it, so it stays; that needs `elements`, to classify the run.
  */
-export function leftOutOfDisciplineView(view: Pick<ViewElement, "props">, el: BimElement): boolean {
+export function leftOutOfDisciplineView(view: Pick<ViewElement, "props">, el: BimElement, elements?: ModelState["elements"]): boolean {
   if (el.kind !== "run_segment" && el.kind !== "run_fitting") return false;
   const discipline = view.props?.discipline;
   const own = el.partition?.discipline;
   if (!discipline || !own || disciplineCovers(discipline, own)) return false;
   const def = disciplineDef(own);
-  return def !== null && def.underlay !== true;
+  if (def === null || def.underlay === true) return false;
+  return !elements || !screenedRun(elements, view, el);
+}
+
+function screenedRun(elements: ModelState["elements"], view: Pick<ViewElement, "props">, el: BimElement): boolean {
+  if (!view.props?.categoryOverrides) return false;
+  const look = elementLook({ elements }, view, el);
+  return look.visible && look.halftone === true;
+}
+
+/** A cross-discipline run opted into this plan. Its crop, phase and range still apply. */
+export function planRequestsRun(elements: ModelState["elements"], view: ViewElement, el: BimElement): boolean {
+  if (el.kind !== "run_segment" && el.kind !== "run_fitting") return false;
+  if (view.viewType !== "floor_plan" && view.viewType !== "ceiling_plan") return false;
+  const props = view.props?.viewTemplateId ? resolveViewProps(elements, view).props : view.props;
+  return screenedRun(elements, { props }, el);
 }
 
 /**
@@ -112,7 +130,7 @@ export function visibleViewLevelElements(model: ModelState, rawView: Pick<ViewEl
     if (seen.has(el.id)) continue;
     seen.add(el.id);
     if ("deleted" in el && el.deleted) continue;
-    if (isPlan && leftOutOfDisciplineView(view, el)) continue;
+    if (isPlan && leftOutOfDisciplineView(view, el, model.elements)) continue;
     if (!drawnAs(el).visible) continue;
     if (reached?.has(el.id) ? aboveCut?.(el) : outsideRange?.(el)) continue;
     out.push(el);
@@ -293,6 +311,7 @@ export function standsAboveCut(model: ModelState, view: Pick<ViewElement, "viewT
 /** A part below the view range can still be drawn as a screened floor reference. */
 export function screenedFloorUnderlay(model: ModelState, view: Pick<ViewElement, "viewType" | "props">, el: BimElement, floor: number): boolean {
   if (el.kind !== "part" || view.viewType !== "ceiling_plan" || !view.props?.showFloorUnderlay) return false;
+  // The stored discipline alone: an imported finish the view would now draw as its own work must not leave the drawing.
   if (view.props.discipline && disciplineCovers(view.props.discipline, partitionOf(el).discipline)) return false;
   const z = elementHeightRange(model, el, floor);
   return !!z && z[1] <= floor + planCutHeightMm(view) + 1 && z[1] >= floor - 10;

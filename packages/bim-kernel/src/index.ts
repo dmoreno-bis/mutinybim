@@ -19,6 +19,7 @@ export * from "./solver";
 export * from "./commands";
 export * from "./parts";
 export * from "./straight-slider";
+export * from "./saved-operations";
 export * from "./part-model/travel-contact";
 export * from "./services";
 export * from "./ids";
@@ -48,7 +49,8 @@ export * from "./partition";
 export * from "./disciplines";
 export * from "./responsibility";
 export * from "./authorship";
-export { assetDatumCommands, planAssetMembers, planAssetRegeneration } from "./coordination/asset-placement";
+export { assetDatumCommands, assetPlaneElementId, planAssetEnvelopes, planAssetMembers, planAssetRegeneration } from "./coordination/asset-placement";
+export type { AssetEnvelopeCut, AssetEnvelopeGrade, AssetEnvelopePlane, AssetEnvelopeReferenceReason, GeneratedAssetEnvelope } from "./coordination/asset-envelope";
 export { compareAssetBases, generateAssetBasis, type AssetDesignBasis, type GeneratedAssetBasis } from "./coordination/asset-basis";
 export * from "./coordination/project-intake";
 export * from "./coordination/blocking-inputs";
@@ -61,6 +63,7 @@ export * from "./change-orders";
 export * from "./changeset";
 export * from "./warm";
 export * from "./reference";
+export * from "./ifc-display-class";
 export * from "./reference-display";
 export * from "./drawing/sheet";
 export { rectangleLinework, type LineworkRectangle, type FlatLineworkSegment } from "./drawing/rectangle-linework";
@@ -78,14 +81,16 @@ export * from "./commands/batch";
 export * from "./schedules/schedule";
 export { phaseMembership } from "./schedules/phase";
 export * from "./schedules/definition";
-export { SCHEDULES_LIST_FILTERS_FEATURE, isListFilter } from "./schedules/filter-list";
+export { SCHEDULES_LIST_FILTERS_FEATURE, isListFilter, scheduleExclusions } from "./schedules/filter-list";
 // The schedule engine is on `@permitzip/bim-kernel/schedules` (round 13): schedules open on demand, so the first download leaves it out.
 export * from "./schedules/paper";
 export { SCHEDULE_COLUMN_MAX_MM, SCHEDULE_COLUMN_MIN_MM, clampScheduleColumnWidth, scheduleViewColumns, type ScheduleViewColumn } from "./schedules/view";
 export * from "./layout/sheet-layout";
 export * from "./layout/one-line";
+export { elementInCrop, elementsDrawnInView } from "./drawing/element-in-crop";
 export * from "./drawing/views";
 export * from "./drawing/graphic-style";
+export * from "./drawing/graphics-profile";
 export * from "./drawing/linked-3d";
 export * from "./drawing/plan-visibility";
 export { hasPartPlanSymbol, planSymbolResize, type SymbolSizeAxis } from "./drawing/part-outline";
@@ -93,6 +98,7 @@ export { planBoxOf, reachesPlanBox, type PlanBox } from "./drawing/plan-bounds";
 export { liftTextOverColour, overlayLabelWriter } from "./drawing/text-over-colour";
 export * from "./drawing/sheet-proof";
 export * from "./drawing/tag-audit";
+export * from "./drawing/set-proof";
 export * from "./drawing/printed-items";
 export * from "./drawing/print-hash";
 export { STANDARD_SHEET_CAP_RATIO, sheetTextFamily, usesCourier } from "./drawing/printed-text";
@@ -120,6 +126,7 @@ export * from "./walk/word-point";
 export * from "./walk/areas";
 export * from "./walk/carry";
 export * from "./walk/game";
+export * from "./walk/flight";
 export * from "./walk/bind";
 export * from "./walk/sight";
 export * from "./walk/chase";
@@ -133,14 +140,18 @@ export * from "./commands/view3d";
 export * from "./levels";
 export * from "./linked-levels";
 export * from "./reference-geometry";
+export { OutlineGrid } from "./outline-grid";
 export * from "./commands/levels";
 export * from "./routing/types";
 export * from "./routing/rules";
 export * from "./routing/geometry";
 export { BRANCH_PORT, OPPOSITE_BRANCH_PORT, DOUBLE_STATION_TOL_MM, doubleFamiliesOf, doubleFamilyFor, isDoubleBranch, singleFamilyOf } from "./routing/hosted-double";
 export * from "./routing/topology";
+export { previewRunDelete, type RunDeleteKept, type RunDeleteOpening, type RunDeletePiece, type RunDeletePreview, type RunDeleteTag } from "./routing/delete-preview";
 export { collectHeightChange, type HeightChangeSet } from "./routing/height-change";
+export { collectRunLevelChange } from "./routing/run-level";
 export * from "./routing/commands";
+export { collectBranch } from "./routing/branch-system";
 export * from "./routing/run-face";
 export * from "./routing/last-resort";
 export { routeFittingSlots, routeFittingSlotsFor } from "./routing/route-fitting-slots";
@@ -157,6 +168,7 @@ export * from "./routing/terminal-flow";
 export * from "./routing/fittings/library";
 export * from "./routing/fittings/coefficients";
 export * from "./routing/fittings/geometry";
+export { spiralSeamProblem, spiralSeamValues } from "./routing/fittings/spiral-seam";
 export { faceOpeningMesh } from "./routing/fittings/face-openings";
 export * from "./routing/orientation";
 export * from "./routing/pressure";
@@ -174,6 +186,7 @@ export { BUILTIN_PIPE_MATERIAL_CODES, pipeMaterialOf, pipeMaterialShortCode } fr
 export * from "./routing/pipe/design";
 export * from "./routing/pipe/sizing-core";
 export * from "./routing/pipe/families";
+export * from "./routing/pipe/branch-takeoffs";
 export * from "./routing/pipe/geometry";
 export * from "./routing/pipe/gravity";
 export * from "./routing/pipe/run-checks";
@@ -199,6 +212,7 @@ export * from "./annotation/auto-dimension";
 export * from "./annotation/elbow-leader";
 export * from "./annotation/elbow-layout";
 export * from "./annotation/perpendicular-tag";
+export * from "./annotation/tag-retarget";
 export * from "./organization/typicals-totals";
 export * from "./organization/typical-copies";
 export * from "./annotation/tag-types";
@@ -237,7 +251,8 @@ export * from "./work-frame";
 export * from "./commands/site";
 export * from "./drawing/north";
 export * from "./drawing/set-order";
-export { availableViewName } from "./drawing/view-name";
+export { availableViewName, floorPlanName } from "./drawing/view-name";
+export { floorPlanRemoved, levelFloorPlans, type FloorPlansAsk, type LevelFloorPlans, type PassedOverFloor } from "./drawing/level-plans";
 export * from "./view-mapping";
 export * from "./connections";
 export * from "./fields";
@@ -285,6 +300,7 @@ export { avatarSteps } from "./part-model/avatar-cycle";
 export { AvatarFooting, groundTouch, type BodyPoints, type GroundTouch } from "./part-model/avatar-footing";
 export { AvatarReach, type HeldPoint, type HeldPoints } from "./part-model/avatar-reach";
 export * from "./spatial";
+export * from "./host-review";
 export * from "./commands/spatial";
 export * from "./anchor-points";
 export * from "./anchor-points-sheet";
@@ -307,6 +323,7 @@ export { previewWallGapRepair, type WallGapEnd, type WallGapRepairPreview } from
 export * from "./surfaces";
 export * from "./placement/slab-edge-thickening";
 export * from "./hosting/wall-cuts";
+export { recessNotes, recessProblems, type RecessProblem } from "./hosting/recess-problems";
 export { flatSlabTopOffsetMm, footprintOverOpening, inSlabOpening, readableSlab, slabIsSloped, slabSlopeGradient, slabTop, slabTopAt, slabTopRange, type FootprintOverOpening, type SlabTop } from "./placement/slab-top";
 export * from "./blocks";
 export * from "./questions";
@@ -325,6 +342,7 @@ export * from "./graph";
 export * from "./graph/sensitivity";
 export * from "./ceilings/types";
 export * from "./ceilings";
+export { soffitSkirtBodies } from "./drawing/soffit-skirt";
 export { ceilingBody, slabEdgeBodies } from "./drawing/layer-bodies";
 export * from "./commands/copy-to-levels";
 export * from "./qto/types";
@@ -337,6 +355,7 @@ export * from "./drawing/deliverable-matrix";
 export * from "./drawing/deliverable-approval";
 export * from "./drawing/record-set";
 export * from "./drawing/phase-readiness";
+export * from "./drawing/review-assignment";
 // Authoring helpers for add-ons: field-provider writers and readers, form-schedule grids, room-outline geometry.
 export { pushTo } from "./collections";
 export { csvCells, csvLine, csvList, csvListItems, csvPlain, csvTable } from "./csv-cells";
@@ -393,6 +412,7 @@ export * from "./datums/grid-labels";
 export * from "./datums/layout-points";
 export * from "./datums/site-zones";
 export * from "./datums/grid-curve";
+export * from "./datums/grid-location";
 export { PLACEMENT_MAX_OFFSET_MM } from "./placement/geometric";
 export { CREATE_MAX_BASE_OFFSET_MM, ELEMENT_LABEL_MAX_LENGTH, createCommandSchemas, CREATE_COMMAND_TYPES, isCreateCommand, type CreateCommand } from "./elements/create";
 export { wallEndAttachmentContact, lineJoinsOf, lineMeetingsOf, type EndMeeting, type FaceMeeting, joinsChangeNothing, joinLinesNear, JOIN_TOLERANCE_MM, type LineJoins, type WallEndAttachmentContact } from "./joins/solve";
@@ -401,11 +421,13 @@ export { lineJoinPlanGraphics } from "./joins/plan";
 export { openingBottomOffsetMm, hostVoidsOf, planHostHoles, voidAreaM2, hostSolidBlocks, rectangularHostCutter, hostElevation, planGapsOf, PLAN_CUT_HEIGHT_MM, type HostBlock, type HostElevation } from "./hosting/voids";
 export { LAYER_JOINT_MAX_SCALE } from "./joins/layer-joints";
 export { framedBlocksOf, framedLayoutOf, type FramedBlocks, type FramedLayout, type FramedPiece, type FramedSettings, type FramedSpan } from "./hosting/framed-layout";
-export { OPENING_CUT_KEYS, OPENING_VOID_ROW, OPENING_SHAPE_KEY, OPENING_SILL_KEY, hostLineOf, openingCutOf, openingCutValuesProblem, openingHoleProblem, openingHoleSpan, openingSillMm, openingSillProblem, type OpeningCut, type OpeningCutSide } from "./hosting/rows";
+export { OPENING_COMBINE_KEY, OPENING_CUT_KEYS, OPENING_PAST_TOP_KEY, openingRunsPastTop, openingsCombine, OPENING_VOID_ROW, OPENING_SHAPE_KEY, OPENING_SILL_KEY, hostLineOf, openingCutOf, openingCutValuesProblem, openingHoleProblem, openingHoleSpan, openingSillMm, openingSillProblem, type OpeningCut, type OpeningCutSide } from "./hosting/rows";
 export { type KindCreateFace, type KindCreateInput, type KindCreateValueDef, KIND_CREATE_PLACEMENTS, kindCreateValueMax } from "./registry/kind-row-faces";
 export { hostedIds, hostIdOf } from "./qto/hosted";
 export { describedRecordWords, recordsDescribing } from "./kinds/describes";
 export { OPENING_KEEP_OUT_RULE, openingKeepOutZones } from "./opening-keep-out";
+// Contract 1.47.0: domain-neutral clearance zones by class (`kernel.class_clearances`).
+export * from "./kinds/class-clearances-point";
 // Contract 1.13.0 (round 15, A15): bodies by class (`kernel.class_solids`), with a see-through `glazing` look.
 export * from "./kinds/class-solids-point";
 // Round 15 (A15): the live plan draws the same plan graphics the printed drawing draws.
@@ -432,6 +454,7 @@ export { surfaceBindingSchema, toBinding } from "./elements/create";
 export { joinLinesInBox } from "./joins/solve";
 // Nov 7 follow-ups: starter element types an add-on ships, adopted by the drawing that names one.
 export * from "./elements/starter-types";
+export * from "./elements/field-review";
 export * from "./elements/completion";
 // Nov 7 follow-ups: drag one end of a wall (or any joinable line); the lines joined at that end follow.
 export { lineEndCommandSchemas, isLineEndCommand, type LineEndCommand } from "./joins/end-commands";
@@ -495,6 +518,7 @@ export * from "./drawing/external-plot";
 // Unified Record Bedrock: typed cross-record links, party-scoped private notes, universal evidence, PE-issued deliverables & unified Storybook.
 export * from "./graph/record-bedrock";
 export * from "./graph/audience-projection";
+export { inProcessModel } from "./graph/in-process-model";
 export * from "./drawing-setup";
 export * from "./model-change";
 export * from "./graph/model-diff";
@@ -502,6 +526,7 @@ export * from "./drawing/sheet-impact";
 export * from "./graph/unified-storybook";
 export { recordValidityOf, registerBedrockRelianceSources } from "./validity/record-reliance";
 export * from "./coordination/technical-room-fit";
+export type { TechnicalRoomRemoval, TechnicalRoomRemovalCheck } from "./coordination/technical-room-removal";
 export * from "./coordination/element-removals";
 export * from "./coordination/register-crosswalk";
 export * from "./coordination/pcf-reference";
@@ -558,6 +583,28 @@ export { insetPlanOutline, type InsetResult as PlanInsetResult } from "./placeme
 export { mixPoints, type MixKind, type MixPoint, type MixPointsResult } from "./placement/mix-points";
 export { fillPoints, type FillPoint, type FillPointsResult, type FillPointsSpec } from "./placement/fill-points";
 export { planAreaCoverage, planUnionAreaMm2, type PlanAreaCoverage } from "./placement/plan-coverage";
+export {
+  DEFAULT_SURFACE_COVERAGE_TOLERANCE_MM2,
+  MAX_SURFACE_COVERAGE_CORNERS,
+  MAX_SURFACE_COVERAGE_EXCLUSIONS,
+  MAX_SURFACE_COVERAGE_FINISHES,
+  surfaceCoverageConfirmationSchema,
+  surfaceCoverageTargetRecordId,
+  surfaceCoverageTargetSchema,
+  type SurfaceCoverageAreaTarget,
+  type SurfaceCoverageConfirmation,
+  type SurfaceCoverageTarget,
+  type SurfaceCoverageZoneSpec,
+} from "./placement/surface-coverage-types";
+export {
+  SURFACE_COVERAGE_SLAB_CLASS_POINT,
+  evaluateSurfaceCoverage,
+  surfaceCoverageRefusal,
+  type SurfaceCoverageEvalOptions,
+  type SurfaceCoverageEvalSpec,
+  type SurfaceCoverageResult,
+  type SurfaceCoverageSlabClassRow,
+} from "./placement/surface-coverage";
 export { convexPlanUnionRings, sweptPlanRings } from "./placement/convex-plan-union";
 // Saved 3D view lighting, solar time, HDRI, exposure, and site-context atmosphere state.
 export * from "./view-atmosphere";

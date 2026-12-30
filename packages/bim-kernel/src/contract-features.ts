@@ -19,6 +19,9 @@ export const PARTS_CLASS_SOLIDS_FEATURE = "parts:class_solids";
 /** A slab's turned-down or thickened edges (`Slab.edgeThickenings`, `set_slab_edge_thickening`). A peer without it would drop the field, so writers refuse first. */
 export const SLABS_EDGE_THICKENING_FEATURE = "slabs:edge_thickening";
 
+/** Cuts part way into a wall (`Wall.cuts`, `set_wall_cut`). A peer without it can draw the wall whole, so `set_wall_cut` is refused; an undo, a copy of the wall and a branch merge still land. */
+export const WALLS_CUTS_FEATURE = "walls:cuts";
+
 /**
  * Associative placement: a component's `anchor` (what its plan position follows: an element, the centroid of several,
  * a grid intersection or a point on a grid line) and its `supports` (what it is built to carry, bookkeeping only),
@@ -45,3 +48,9 @@ export const NOTE_LEADER_REFS_FEATURE = "annotation:leader_refs";
  * setting is refused.
  */
 export const LEADER_ROUTING_FEATURE = "annotation:leader_routing";
+
+/**
+ * A text note's list of elements it speaks for (`DrawingItem.aboutElementIds`, up to 50). Draws nothing; lint warns if
+ * any named element is deleted. A peer without it would drop the field, so writers refuse while one is connected.
+ */
+export const NOTE_ABOUT_ELEMENTS_FEATURE = "annotation:note_about_elements";

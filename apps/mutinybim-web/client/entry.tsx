@@ -11,6 +11,7 @@ import { Button, MutinyThemeProvider, isMutinyColorScheme, useMutinyPortalContai
 import { Ellipsis } from 'lucide-react'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@permitzip/bim-editor/ui/dropdown-menu'
 import { listDrawingFiles } from './drawing-files'
+import { hostedProposals } from './ifc-proposals'
 import { hostedReferences } from './ifc-references'
 import { modelPictures } from './model-pictures'
 import { modelMeshFiles, noLinkedModels, walkPeople } from './mesh-files'
@@ -38,15 +39,23 @@ import { hostedPullRequests, hostedResponsibilities } from './merges'
 import { hostedGuestLink } from './guest-links'
 import { Reviews, type ActiveCopy, type ReviewComparisonSession } from './Reviews'
 import { hostedReviewPreferences } from './review-preferences'
+import { hostedHrefFor } from './saved-version-links'
+
+import { onReviewRoute, useCurrentReview } from './useCurrentReview'
+import { Decision, ReviewChoices, ReviewProgress, type BranchReview } from './Decision'
 
 interface PageData {
+  readonly branchReview?: BranchReview
   readonly modelId: string
   readonly modelName: string
   readonly userId: string
   readonly displayName: string
   readonly quoteLabel: string | null
   readonly ifc: boolean
+  readonly ifcImport: boolean
   readonly uploads: boolean
+  readonly canShareSavedVersions: boolean
+  readonly accountReviewMarkers: boolean
   readonly reviewsEnabled?: boolean
   /** owner, edit or view (view: the model server refuses edits). */
   readonly access: 'owner' | 'edit' | 'view'
@@ -70,13 +79,17 @@ function readPageData(): PageData {
   }
   const access = p.access === 'edit' || p.access === 'view' ? p.access : 'owner'
   return {
+    ...(p.branchReview && typeof p.branchReview === 'object' ? { branchReview: p.branchReview as BranchReview } : {}),
     modelId: text('modelId'),
     modelName: text('modelName'),
     userId: text('userId'),
     displayName: text('displayName'),
     quoteLabel: typeof p.quoteLabel === 'string' ? p.quoteLabel : null,
     ifc: p.ifc === true,
+    ifcImport: p.ifcImport === true,
     uploads: p.uploads === true,
+    canShareSavedVersions: p.canShareSavedVersions === true,
+    accountReviewMarkers: p.accountReviewMarkers === true,
     reviewsEnabled: p.reviewsEnabled === true,
     access,
     mergeReviews: p.mergeReviews === true,
@@ -92,7 +105,10 @@ const initialView: BuildingModelView = viewParam === '3d' || viewParam === 'shee
 const authorityUrl = `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/sync`
 const editor = createLocalEditorHost({
   authorityUrl,
-  linked: data.ifc ? hostedReferences(data.modelId, data.access !== 'view') : undefined,
+  linked: data.ifc ? {
+    ...hostedReferences(data.modelId, data.access !== 'view'),
+    ...(data.ifcImport ? { ifcImport: hostedProposals(data.modelId) } : {}),
+  } : undefined,
   userId: data.userId,
   partPreview: true,
   displayName: data.displayName,
@@ -103,21 +119,24 @@ const editor = createLocalEditorHost({
   token: 'session',
 })
 const filesBase = `/api/models/${encodeURIComponent(data.modelId)}/uploads/`
-const uploadPorts: Partial<EditorDataHost> = data.uploads ? {
-  ...(data.ifc ? { viewBackgrounds: {
+const ifcBackgrounds: Partial<EditorDataHost> = data.ifc ? {
+  viewBackgrounds: {
     cut: ({ request }) => (request && typeof request === 'object' && 'kind' in request && request.kind === 'plan') ? fetch(filesBase + 'ifc?plan', {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify(request), cache: 'no-store',
     }) : Promise.resolve(Response.json({ backgrounds: [], skipped: [] })),
-  } } : {}),
+  },
+} : {}
+const uploadPorts: Partial<EditorDataHost> = data.uploads ? {
   saveRender: data.access === 'view' ? undefined : async (file, signal) => {
     await uploadFile(data.modelId, file, signal)
   },
   drawingFiles: {
     list: (_project, signal) => listDrawingFiles(filesBase.slice(0, -1), signal),
-    async read(_project, id) {
+    uploadPdf: data.access === 'view' ? undefined : (_project, file, signal) => uploadFile(data.modelId, file, signal),
+    async read(_project, id, signal) {
       if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error('Invalid file.')
-      const reply = await fetch(filesBase + id)
+      const reply = await fetch(filesBase + id, { signal, cache: 'no-store' })
       if (!reply.ok || Number(reply.headers.get('content-length')) > 150 * 1024 ** 2) throw new Error('Unable to open this drawing.')
       return reply.blob()
     },
@@ -135,7 +154,7 @@ const uploadPorts: Partial<EditorDataHost> = data.uploads ? {
     },
   },
 } : {}
-const localHost = { ...editor, data: { ...withoutUnsavedRecords(editor.data), ...uploadPorts } }
+const localHost = { ...editor, data: { ...withoutUnsavedRecords(editor.data), ...ifcBackgrounds, ...uploadPorts } }
 const approvals = new Approvals()
 const host = {
   ...localHost,
@@ -150,10 +169,14 @@ const host = {
     ...(!data.mergeReviews ? {} : { pullRequests: hostedPullRequests(data.modelId, data.userId) }),
   },
   shell: createLocalShellHost({ connectAgentHref: '/connect' }),
-  preferences: hostedReviewPreferences(localHost.preferences, {
+  links: data.canShareSavedVersions ? { hrefFor: hostedHrefFor(localHost.links.hrefFor, data.modelId, data.access) } : localHost.links,
+  preferences: data.accountReviewMarkers ? hostedReviewPreferences(localHost.preferences, {
     providerId: localHost.identity.provider?.id ?? 'host', userId: data.userId, modelId: data.modelId,
-  }),
-  capabilities: { ...localHost.capabilities, hostName: 'MutinyBIM', reviewerProgress: 'account' as const, accountReviewModelId: data.modelId },
+  }) : localHost.preferences,
+  capabilities: {
+    ...localHost.capabilities, hostName: 'MutinyBIM',
+    ...(data.accountReviewMarkers ? { reviewerProgress: 'account' as const, accountReviewModelId: data.modelId } : { reviewerProgress: undefined }),
+  },
 }
 
 /** The theme choice is kept in the account, so the model list and the editor agree. */
@@ -166,23 +189,45 @@ const schemeAdapter: ColorSchemeAdapter = {
   },
 }
 
+const request = data.branchReview
+const branchReview = request?.model.branchId ? {
+  branchId: request.model.branchId, mainRevision: request.review.mainRevision, copyRevision: request.model.revision,
+  title: request.review.title, reason: request.review.reason, sheetId: request.review.sheet?.id,
+  context: [request.review.project, request.review.firm, request.review.location].join(' · '),
+  items: request.review.groups.flatMap(group => group.items.map(item => ({ ...item, group: group.label, state: group.state }))),
+  controls: <Decision detail={request} />,
+} : undefined
+
+// Only show a decision while its original model, login and review still agree.
+// A background tab or a reconnected editor must qualify again before display.
+const reviewUrl = window.location.href
 /** Use the existing session check even when cross-window messaging is unavailable.
  * Unmount the dialog and any pending decisions together on a confirmed sign-out. */
 function HostedEditor() {
-  const [activeCopy, setActiveCopy] = useState<ActiveCopy>(null)
+  // Undefined until the first connection. Null means the copy was left.
+  const [activeCopy, setActiveCopy] = useState<ActiveCopy>()
   const [comparison, setComparison] = useState<ReviewComparisonSession | null>(null)
   const [signedOut, setSignedOut] = useState(false)
+  const route = host.router.useLocation()
+  const reviewing = request && branchReview && onReviewRoute(route, data.modelId, branchReview.branchId, request.id)
+  const onReviewCopy = reviewing && activeCopy?.branchId === branchReview.branchId
+  const reviewState = useCurrentReview(reviewUrl, !signedOut && onReviewCopy ? request?.version : undefined)
   const onSignedOut = useCallback(() => setSignedOut(true), [])
   if (signedOut) return <p role="alert" className="px-3 py-2 text-sm">You are signed out. Log in again and reopen this model.</p>
   return <>
     <ApprovalNotices approvals={approvals} modelId={data.modelId} modelName={data.modelName} onSignedOut={onSignedOut} />
-    <EditorHostProvider host={host}>
-      <BuildingModelSurface compareMergeItems projectId={data.modelId} projectName={data.modelName} projectNumber="" userId={data.userId} userName={data.displayName} initialView={initialView} initialSheetNumber={new URLSearchParams(location.search).get('sheet') ?? undefined}
-        workspaceActions={<HostedBar activeCopy={activeCopy} onComparison={setComparison} />}
-        publishedReview={comparison?.review} onClosePublishedReview={comparison?.close} onPublishedReviewDetails={comparison?.details}
-        publishedReviewDetailsLabel={comparison?.detailsLabel}
-        onBranchChange={data.reviewsEnabled ? setActiveCopy : undefined} />
-    </EditorHostProvider>
+    {reviewing && (activeCopy === undefined || onReviewCopy) &&
+      <ReviewProgress connecting={activeCopy === undefined} state={reviewState} />}
+    <ReviewChoices detail={reviewState === 'current' || reviewState === 'retrying' ? request : undefined}>
+      <EditorHostProvider host={host}>
+        <BuildingModelSurface compareMergeItems projectId={data.modelId} projectName={data.modelName} projectNumber="" userId={data.userId} userName={data.displayName} initialView={initialView} preferInitial3D={initialView === '3d' && params.get('opening') === '1'} initialSheetNumber={new URLSearchParams(location.search).get('sheet') ?? undefined}
+          branchReview={reviewState === 'current' ? branchReview : undefined}
+          workspaceActions={<HostedBar activeCopy={activeCopy ?? null} onComparison={setComparison} />}
+          publishedReview={comparison?.review} onClosePublishedReview={comparison?.close} onPublishedReviewDetails={comparison?.details}
+          publishedReviewDetailsLabel={comparison?.detailsLabel}
+          onBranchChange={(data.reviewsEnabled || branchReview) ? setActiveCopy : undefined} />
+      </EditorHostProvider>
+    </ReviewChoices>
   </>
 }
 

@@ -5,9 +5,12 @@ import {
   beamSectionPieces,
   rolledBeamLoft,
   columnSectionPieces,
+  classMissingBodyOf,
   classSolidsOf,
   clipPolygonToConvex,
   columnVerticalSpan,
+  modelLevels,
+  normalizeLevelName,
   elementViewCategory,
   fittingBody,
   measuredTapDepth,
@@ -34,10 +37,15 @@ import {
   straightPiece,
   tradeSizeEnvelope,
   mountedGeometry,
+  meshFileBodyOf,
+  partIsSlab,
+  placedMeshLine,
+  type MeshLineReader,
   mountedPositions,
   mountPoint,
   lyingConvexPieces,
   partConvexPieces,
+  partMesh,
   partHollowPrisms,
   partJoinedPrisms,
   PartModelError,
@@ -66,6 +74,7 @@ import {
   type HollowPrism,
   type JoinedPrisms,
   type ModelState,
+  type UnitSystem,
   type PartInstance,
   type PartTypeElement,
   type ResolvedPrimitive,
@@ -75,6 +84,7 @@ import {
   type RunSize,
   type SweepState,
   type Vec3,
+  partTypeIsFabric,
 } from "@permitzip/bim-kernel";
 import { areaConvexPieces, isConvexRing } from "./geometry/area-pieces";
 import { storedDuct, storedEquipment, storedMark } from "./stored-mechanical";
@@ -110,9 +120,17 @@ export interface ElementShape {
   readonly role: BodyRole;
   /** Set when the element's height is assumed (a level name with no level element): it is only compared with others on that level name. */
   readonly layer?: string;
+  /** Plain-words basis when a class body provider substituted an assumed dimension (e.g. default depth). */
+  readonly assumed?: string;
   readonly box: Aabb;
   /** Built lazily; may throw for a part whose geometry doesn't resolve (callers report it). */
   readonly pieces: () => readonly Convex[];
+  /**
+   * A part that stands for a slab, its whole shape one mesh file: where a vertical line runs through it, read from the
+   * file's own triangles (holes and inside corners stay open, as the convex pieces can't keep them). Null from it: the
+   * file isn't loaded, or the mesh gives no clear answer at that point. Unset for any other element.
+   */
+  readonly line?: () => MeshLineReader | null;
 }
 
 const sub3 = (a: RunPoint, b: RunPoint): RunPoint => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
@@ -477,6 +495,33 @@ function modeledPartPieces(type: PartTypeElement, el: PartInstance, z: number): 
   return out;
 }
 
+/**
+ * Before the geometry engine loads, a part whose whole shape is one loaded mesh file, as one convex piece: the plan
+ * hull of the file's own points over their height, as a linked body is read. Never past the part's box, and closer
+ * than its feature boxes for a turned or triangular body. Null for any other part, or a file not loaded.
+ */
+function meshFileOutlinePiece(type: PartTypeElement, el: PartInstance, z: number): Convex | null {
+  if (!meshFileBodyOf(type.definition)) return null;
+  let positions: ArrayLike<number>;
+  try {
+    positions = partMesh(type.definition, el.values, "medium").positions;
+  } catch {
+    // not skipped: the part is then read by its feature boxes, as before this piece existed
+    return null;
+  }
+  const mounted = mountedPositions(positions, el.mount);
+  const plan: { x: number; y: number }[] = [];
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i + 2 < mounted.length; i += 3) {
+    plan.push(partToWorld(el, { x: mounted[i] ?? 0, y: mounted[i + 1] ?? 0 }));
+    const h = z + (mounted[i + 2] ?? 0);
+    lo = Math.min(lo, h);
+    hi = Math.max(hi, h);
+  }
+  const ring = convexHull2(plan);
+  return ring.length >= 3 && hi > lo ? prismConvex(ring, lo, hi) : null;
+}
+
 /** A type + size's cells with their face and edge directions, in the part's own frame. The kernel keeps one list per type + size. */
 const cellHulls = new WeakMap<readonly CutBlock[], readonly { readonly whole: Convex; readonly cells: readonly Convex[] }[]>();
 
@@ -512,7 +557,7 @@ function placedCells(blocks: readonly CutBlock[], part: PartInstance, baseMm: nu
 }
 
 /** Mark only a fallback actually used by the narrow phase, for reporting. */
-type PartApproximation = "mesh" | "features" | "loft envelopes";
+type PartApproximation = "mesh" | "mesh outline" | "features" | "loft envelopes";
 const approximations = new WeakMap<readonly Convex[], PartApproximation>();
 /** The fallback used for these pieces, independent of how a finding describes it. */
 export function partShapeBasis(pieces: readonly Convex[]): PartApproximation | undefined {
@@ -521,15 +566,23 @@ export function partShapeBasis(pieces: readonly Convex[]): PartApproximation | u
 export function usesMeshHulls(pieces: readonly Convex[]): boolean {
   return partShapeBasis(pieces) === "mesh";
 }
+/** Pieces only roughly the part's shape: the mesh file's plan hull before the geometry engine loads, or feature boxes. */
+export function coarsePieces(pieces: readonly Convex[]): boolean {
+  const source = approximations.get(pieces);
+  return source === "mesh outline" || source === "features";
+}
 export function partApproximation(pieces: readonly Convex[]): string | undefined {
   const source = partShapeBasis(pieces);
-  return source === "mesh" ? "mesh hulls" : source === "features" ? "feature boxes" : source;
+  return source === "mesh" ? "mesh hulls" : source === "features" ? "feature boxes" : source === "mesh outline" ? "the mesh file's plan hull" : source;
 }
 
-/** Whether a part was measured on boxes round its features, holes filled, and not on its own shape. */
+/**
+ * Whether a part was measured on an outline round it, holes filled, and not on its own shape: boxes round its features,
+ * envelopes round its lofts, or, before the geometry engine loads, the plan hull of its mesh file.
+ */
 export function measuredOnOutline(pieces: readonly Convex[]): boolean {
   const source = partShapeBasis(pieces);
-  return source === "features" || source === "loft envelopes";
+  return source === "features" || source === "loft envelopes" || source === "mesh outline";
 }
 
 /**
@@ -960,6 +1013,9 @@ function classSolidConvexesOutsideWall(parts: readonly ClassSolidPart[], w: Wall
  */
 export function partBodyRole(elements: Elements, part: PartInstance, type: PartTypeElement): BodyRole {
   if (elementViewCategory(elements, part) === "structure") return "structure";
+  // Building fabric, as a native slab is: a slab or a member brought in from IFC as its exact shape (written back as
+  // what it was) is checked against, and starts no clash of its own where it rests on a wall or meets the next piece.
+  if (partTypeIsFabric(type)) return "architecture";
   const category = type.definition.category;
   return category === "mechanical_equipment" || category === "electrical_equipment" || category === "plumbing_fixture" ? "equipment" : "mep";
 }
@@ -1060,12 +1116,27 @@ export function isSweptElbow(el: RunFitting): boolean {
   return el.fittingType === "elbow" && !!el.family && el.ports.every(port => len3(sub3(el.position, port.position)) < 1);
 }
 
+/** A tee or wye may store every branch port at its center. Zero-length
+ * legs miss the whole fitting, including hubs wider than the host. */
+function isCenteredBranch(el: RunFitting): boolean {
+  return (el.fittingType === "tee" || el.fittingType === "wye") &&
+    el.ports.every(port => len3(sub3(el.position, port.position)) < 1);
+}
+
+/** The closing plate of a measured cap is separate from its run end. */
+function isCenteredCap(el: RunFitting): boolean {
+  return el.fittingType === "cap" && el.ports.every(port => len3(sub3(el.position, port.position)) < 1);
+}
+
 /** A hosted accessory can have a real body without an open port. A round
  * collar's saddle also extends past its connection point. Check both on
  * their authored rings and trim any adjoining leg at that same body. */
 export function usesFittingRings(el: RunFitting): boolean {
-  return isSweptElbow(el) || measuredTapDepth(el) !== null ||
-    (el.family !== undefined && (el.ports.length === 0 || (el.fittingType === TAP_FITTING && el.ports[0]?.size.shape === "round")));
+  // Like the viewer, keep the full adjoining run when there is no authored
+  // family. A system default alone does not give a legacy tee a visible hub.
+  return isSweptElbow(el) || isCenteredCap(el) || measuredTapDepth(el) !== null ||
+    (el.family !== undefined && (el.ports.length === 0 || (!!el.host && isCenteredBranch(el)) ||
+      (el.fittingType === TAP_FITTING && el.ports[0]?.size.shape === "round")));
 }
 
 /**
@@ -1148,6 +1219,8 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
       const ports = el.ports.map((port) => ({ at: { x: port.position.x, y: port.position.y, z: port.position.z + z }, own: port.position, size: clashSize(port.size, el.insulation) }));
       // A bend's port legs can have zero length. A measured tap collar extends
       // out from the trunk face, while its port leg points back into the trunk.
+      // A cap can project past its only port even when the port sits at the
+      // center. Its kernel body closes the run without shortening the pipe.
       if (usesFittingRings(el)) {
         const tubes = el.insulation?.kind === "wrap" ? insulationEnvelope({ elements }, el) : fittingBody(elements, el).tubes;
         if (tubes.some(t => t.rings.length > 1)) {
@@ -1166,7 +1239,9 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
           };
         }
       }
-      if (ports.length === 0) return null;
+      // A fitting with neither body rings nor measurable legs is unreadable.
+      // Returning an empty shape would also omit it from servicesIn.notChecked.
+      if (ports.length === 0 || isCenteredBranch(el) || isCenteredCap(el)) return null;
       let box: Aabb | null = null;
       for (const port of ports) {
         const leg = sub3(center, port.at);
@@ -1202,7 +1277,8 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
       const box = primsBox(el, prims, z);
       if (!box) return null;
       const role = partBodyRole(elements, el, type);
-      return { role, box, pieces: () => {
+      const line = meshFileBodyOf(type.definition) && partIsSlab(elements, el) ? () => placedMeshLine(type.definition, el, z) : undefined;
+      return { role, box, ...(line ? { line } : {}), pieces: () => {
         if (type.definition.model) {
           const geometry = partClashGeometry(type.definition, el.values);
           const cells = geometry?.kind === "prisms" ? null : partClashCells(type.definition, el.values);
@@ -1220,10 +1296,12 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
             else pieces.push(...partPieces(el, extras, z));
             return pieces;
           }
+          // The engine's own reading of the solid; before it loads, a mesh file's outline; else the feature boxes.
           const mesh = modeledPartPieces(type, el, z);
-          const approximate = mesh ?? partPieces(el, prims, z);
-          if (mesh && extras.length) approximate.push(...partPieces(el, extras, z));
-          approximations.set(approximate, mesh ? "mesh" : "features");
+          const outline = mesh ? null : meshFileOutlinePiece(type, el, z);
+          const approximate = mesh ?? (outline ? [outline] : partPieces(el, prims, z));
+          if ((mesh || outline) && extras.length) approximate.push(...partPieces(el, extras, z));
+          approximations.set(approximate, mesh ? "mesh" : outline ? "mesh outline" : "features");
           return approximate;
         }
         return partPieces(el, prims, z);
@@ -1275,9 +1353,11 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
       const { floorMm, layer } = placedFloor(elements, el, levelElevationByName);
       const parts = classSolidsOf(el, { elements, floorMm }, activeClassRegistry(), "check");
       if (!parts?.length) return null;
-      const pieces = classSolidConvexes(parts.filter(p => p.shape.category === "structure"));
+      const structural = parts.filter(p => p.shape.category === "structure");
+      const pieces = classSolidConvexes(structural);
       if (!pieces.length) return null;
-      return { role: "structure", ...(layer === null ? {} : { layer }), box: aabbOfPoints(pieces.flatMap(p => p.points)), pieces: () => pieces };
+      const assumed = structural.find((p) => p.assumed)?.assumed;
+      return { role: "structure", ...(layer === null ? {} : { layer }), ...(assumed ? { assumed } : {}), box: aabbOfPoints(pieces.flatMap(p => p.points)), pieces: () => pieces };
     }
     case "column": {
       const named = levelElevationByName(el.partition?.level ?? "");
@@ -1428,7 +1508,7 @@ function addOnKindShape(elements: Elements, el: BimElement, levelElevationByName
 }
 
 /** What people call an element, short. */
-export function elementName(elements: Elements, el: BimElement): string {
+export function elementName(elements: Elements, el: BimElement, units?: UnitSystem): string {
   const marked = storedMark(el);
   if (marked) return marked.mark || marked.typeName;
   switch (el.kind) {
@@ -1438,7 +1518,7 @@ export function elementName(elements: Elements, el: BimElement): string {
     case "run_fitting": {
       const system = elements[el.systemId];
       const sys = system?.kind === "mep_system" ? `${system.name} ` : "";
-      return `${sys}${runLabel(elements, el)}`.trim();
+      return `${sys}${runLabel(elements, el, units)}`.trim();
     }
     case "wall":
       return `wall ${el.wallType}`.trim();
@@ -1463,4 +1543,33 @@ export function elementName(elements: Elements, el: BimElement): string {
 
 export function isPart(el: BimElement | undefined): el is PartInstance {
   return el?.kind === "part";
+}
+
+const levelElevationMaps = new WeakMap<Elements, ReadonlyMap<string, number>>();
+
+function levelLookupFor(elements: Elements): (name: string) => number | null {
+  let map = levelElevationMaps.get(elements);
+  if (!map) {
+    const built = new Map<string, number>();
+    for (const l of modelLevels({ elements })) {
+      built.set(l.name, l.elevationMm);
+      built.set(`~${normalizeLevelName(l.name)}`, l.elevationMm);
+    }
+    levelElevationMaps.set(elements, built);
+    map = built;
+  }
+  const m = map;
+  return (name: string) => m.get(name) ?? m.get(`~${normalizeLevelName(name)}`) ?? null;
+}
+
+/** Plain-words reason why a structural component has no clash body because a required dimension is unstated; null otherwise. */
+export function componentMissingClassBody(elements: Elements, el: BimElement): string | null {
+  if (el.kind !== "component") return null;
+  return classMissingBodyOf(el, elements, activeClassRegistry());
+}
+
+/** Plain-words assumed-dimension basis when a structural component's clash body used a default dimension; null otherwise. */
+export function componentAssumedBody(elements: Elements, el: BimElement): string | null {
+  if (el.kind !== "component") return null;
+  return elementShape(elements, el, levelLookupFor(elements))?.assumed ?? null;
 }

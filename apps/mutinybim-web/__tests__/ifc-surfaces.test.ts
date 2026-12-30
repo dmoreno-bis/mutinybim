@@ -37,6 +37,11 @@ test("concurrent Main reads never use a shared project key, previous version or 
   expect(JSON.stringify([a, b])).not.toContain("private");
 });
 
+test("each linked model names every version of its link, so an element converted from an older one is still matched to it", async () => {
+  const load = hostedSurfaces(async id => [fixture(id)], async () => ({ elements: [], skipped: 0 }));
+  expect((await load("m-a", allow)).sources[0]).toMatchObject({ linkId: "m-a", versionId: "m-a-active", versionIds: ["m-a-old", "m-a-active"] });
+});
+
 test("a copy cannot inherit Main and revocation, version changes or errors release no geometry", async () => {
   let allowed = true;
   let current = "m-a";
@@ -567,7 +572,7 @@ test("a stale or partial branch registration never opens IFC source bytes to cut
   await expect(hostedPlans(async () => [], { find, open: async () => null }, () => null)("m-1~copy", cut, allow)).rejects.toThrow("from its Main model");
   expect(find).not.toHaveBeenCalled();
   await expect(plans("m-1", cut, allow, pins)).rejects.toThrow("Missing IFC.");
-  expect(find).toHaveBeenCalledWith("m-1", "private");
+  expect(find).toHaveBeenCalledWith("m-1", "private", "edit");
 });
 
 test("a missing or over-budget instance part withholds the whole occurrence mesh", () => {

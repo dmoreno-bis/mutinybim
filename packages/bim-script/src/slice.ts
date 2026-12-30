@@ -1,3 +1,5 @@
+import { organizationLocksForWrite, organizationOf } from "@permitzip/bim-kernel";
+import { supplyStandardRecordId } from "@permitzip/bim-pack-electrical";
 import { isUntouchedModelFoundationType } from "@permitzip/bim-pack-structural";
 import { asStair, STAIR_KIND } from "@permitzip/bim-pack-architecture";
 import { scriptAddOnsSchema } from "./script-add-ons";
@@ -25,7 +27,9 @@ import {
   hasKeptSets,
   hostedOpenings,
   sharedKeptSetIds,
+  floorPlanRemoved,
   isLiveElement,
+  modelLevels,
   parseContentDigest,
   LINT_SETTINGS_FIRM_ID,
   LINT_SETTINGS_PROJECT_ID,
@@ -61,6 +65,7 @@ import {
   type PartTypeDefinition,
   type Revision,
   meshFileIdsOf,
+  underlayVectorsIdOf,
   elementCount,
   timedWork,
 } from "@permitzip/bim-kernel";
@@ -107,6 +112,8 @@ export type SliceCompareToBase = CompareToBaseReview;
 
 /** Hosted branch metadata carried on a script slice when the model server supports branches. */
 export interface SliceBranchInfo {
+  /** Started by the viewer or their assistant. Absent when the host cannot say. */
+  readonly mine?: boolean;
   readonly id: string;
   readonly name: string;
   readonly state: string;
@@ -155,6 +162,8 @@ export interface ModelSlice {
   /** The person's selection when the run started (`reads.ids: "selection"`). */
   readonly selection: readonly string[];
   readonly elements: Readonly<Record<string, BimElement>>;
+  /** Lock status of disclosed records only. Never copy a private group or its name. */
+  readonly scheduleLockedIds?: readonly string[];
   /** Connections with both ends in the slice. */
   readonly connections: readonly Connection[];
   readonly settings: ModelSettings;
@@ -193,6 +202,8 @@ export interface ModelSlice {
   readonly calcs?: readonly string[];
   /** Every element and connection of this snapshot was sent. Older slices omit this proof. */
   readonly complete?: true;
+  /** Levels whose floor plan (`documents.floorPlans`, or the import's) someone deleted. Deleted records don't travel, so a whole read names them. */
+  readonly removedFloorPlans?: readonly string[];
   /** The host exporter's project for generated product identities. Absent for a standalone run. */
   readonly exportProjectId?: string;
   /** The runner cannot fit the model's complete solid geometry in its input. */
@@ -411,6 +422,7 @@ export function modelAddOns(model: ModelState): ScriptAddOn[] {
 }
 
 const sliceBranchInfoSchema = z.object({
+  mine: z.boolean().optional(),
   id: z.string().min(1).max(64),
   name: z.string().min(1).max(80),
   state: z.string().min(1).max(40),
@@ -562,10 +574,12 @@ export const modelSliceSchema = z.object({
     .optional(),
   calcs: z.array(z.string().min(1).max(120)).max(50).optional(),
   complete: z.literal(true).optional(),
+  removedFloorPlans: z.array(z.string().min(1).max(200)).optional(),
   exportProjectId: z.string().min(1).optional(),
   exportMeshLimit: z.literal(true).optional(),
   exportUnavailableSurfaces: z.array(z.string().refine((digest) => !!parseContentDigest(digest))).optional(),
   areaOnly: z.literal(true).optional(),
+  scheduleLockedIds: z.array(z.string()).optional(),
   arrivalReads: z.object({ missingSlabs: z.array(z.string()), stories: z.boolean() }).optional(),
   includePrivateNotes: z.boolean().optional(),
   audienceWithheld: z.object({
@@ -886,6 +900,14 @@ function sliceNow(
         if (file) elements[id] ??= file;
       }
     }
+    // A linked drawing referencing a separate `underlay_vectors` record brings that record automatically.
+    if (el.kind === "drawing_underlay") {
+      const vecId = underlayVectorsIdOf(el);
+      if (vecId) {
+        const vec = model.elements[vecId];
+        if (vec) elements[vecId] ??= vec;
+      }
+    }
     // An element that kept its IFC file's sets brings the records of the sets it shares with others, and the openings in it:
     // whether its kept quantities still describe it counts them (`ifc.keptSets`).
     if (hasKeptSets(el)) {
@@ -992,6 +1014,16 @@ function sliceNow(
   // on any sheet present in the slice, so `markups.list` and `markups.sheetsWithMarkups`
   // work reliably when a script declares `reads.kinds: ["sheet"]` (or reads a sheet by id)
   // without hydrating unrelated views/viewports that the caller did not declare.
+  // Hydrate live member sheets of any sheet_set present in the slice so reading
+  // or exporting a saved sheet set works even when reads.kinds only lists "sheet_set".
+  for (const el of Object.values(elements)) {
+    if (el.kind !== "sheet_set" || el.deleted) continue;
+    for (const memberId of el.sheetIds) {
+      if (elements[memberId]) continue;
+      const sheet = model.elements[memberId];
+      if (sheet?.kind === "sheet" && !sheet.deleted) elements[sheet.id] = sheet;
+    }
+  }
   const sheetIds = new Set<string>();
   const keys = whole || reads.kinds?.includes("sheet") ? undefined : new Set<string>();
   for (const el of Object.values(elements)) {
@@ -1008,6 +1040,9 @@ function sliceNow(
         omitted = true;
         keys.delete(sheetReferenceKey(el.id));
         keys.delete(sheetReferenceKey(el.number));
+      }
+      if (el.kind === "sheet_set" && !el.deleted && el.sheetIds.some((id) => sheetIds.has(id))) {
+        if (!elements[el.id]) elements[el.id] = el;
       }
       if (el.kind === "drawing_item" && !el.deleted && el.shape === "markup" && sheetIds.has(el.ownerId)) {
         if (!elements[el.id]) elements[el.id] = el;
@@ -1033,7 +1068,9 @@ function sliceNow(
   }
   // The model's stored check rule settings (firm, project) come along by id, so `checks.clashes`,
   // `checks.rules` and `checks.configureRules` see the same rules whatever the script's reads name.
-  for (const settingsId of [LINT_SETTINGS_FIRM_ID, LINT_SETTINGS_PROJECT_ID]) {
+  // A narrow read of electrical equipment still needs the project's voltage standard.
+  for (const settingsId of [LINT_SETTINGS_FIRM_ID, LINT_SETTINGS_PROJECT_ID, supplyStandardRecordId()]) {
+    if (!settingsId) continue;
     const settingsEl = model.elements[settingsId];
     if (settingsEl?.kind === "service_catalog" && !elements[settingsEl.id]) elements[settingsEl.id] = settingsEl;
   }
@@ -1130,13 +1167,23 @@ function sliceNow(
     }
   }
   const connections = whole ? [...model.connections] : model.connections.filter((c) => elements[c.a.elementId] !== undefined && elements[c.b.elementId] !== undefined);
+  const removedFloorPlans = whole ? modelLevels(model).filter((level) => floorPlanRemoved(model, level)).map((level) => level.id) : [];
   const partLibrary: Record<string, PartTypeDefinition> = {};
   for (const [typeId, definition] of Object.entries(library)) {
     if (model.elements[typeId] || !reads.partTypes?.some((p) => globMatch(p, typeId))) continue;
     if (Object.keys(partLibrary).length >= MAX_SLICE_LIBRARY_PARTS) break;
     partLibrary[typeId] = definition;
   }
+  // Partial reads may lack the organization records that hold the rows.
+  let scheduleLockedIds: string[] = [];
+  if (!whole && (reads.kinds?.includes("view") || ids.size > 0)) {
+    const org = organizationOf(model);
+    if (org.lockedElementIds.size || org.lockedCategories.size || org.groups.some((g) => g.entry.locked)) {
+      scheduleLockedIds = organizationLocksForWrite(model.elements, Object.values(elements).map((el) => el.id)).map((lock) => lock.elementId);
+    }
+  }
   return {
+    ...(scheduleLockedIds.length ? { scheduleLockedIds } : {}),
     format: SLICE_FORMAT,
     version: 1,
     modelId: model.modelId,
@@ -1155,6 +1202,7 @@ function sliceNow(
     ...(Object.keys(partLibrary).length > 0 ? { partLibrary } : {}),
     ...(calcs.length > 0 ? { calcs: calcs.map((c) => c.id) } : {}),
     ...(Object.keys(elements).length === modelElementCount && connections.length === model.connections.length ? { complete: true } : {}),
+    ...(removedFloorPlans.length > 0 ? { removedFloorPlans } : {}),
     ...(options.areaOnly ? { areaOnly: true as const } : {}),
     ...(includePrivateNotes ? { includePrivateNotes: true } : {}),
     ...(sliceWithheld ? { audienceWithheld: sliceWithheld } : {}),

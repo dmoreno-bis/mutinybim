@@ -12,7 +12,9 @@ import type { PlanPoint } from "./kit-building";
 import { evaluateClashes } from "./kit-checks";
 import type { RouteSpec } from "./kit-routes";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
+import { refuseExtraUnit } from "./length-option";
 import type { LinkedModelElement } from "./slice";
+import { routeLinkLimits } from "./route-link-coverage";
 import { onCompleteWorking } from "./working";
 
 /**
@@ -138,6 +140,7 @@ const planPoint = (p: Vec2): PlanPoint => ({ x: measure("length", p.x, "mm"), y:
 
 function lengthMm(m: Measure | undefined, what: string): number {
   if (!m || typeof m !== "object" || m.kind !== "length") throw new ScriptRunError(`${what} is a length, like units.ft(9).`);
+  refuseExtraUnit(m, what);
   const v = measureIn(m, "mm");
   if (!Number.isFinite(v)) throw new ScriptRunError(`${what} must be a finite length.`);
   return v;
@@ -273,6 +276,7 @@ export function suggestConduitRoutes(ctx: ScriptContext, spec: ConduitRouteSugge
   const unreadLinks = ctx.model.linkedModels()
     .filter((l) => l.source !== "host" || !l.elementCount || !loaded.get(l.id)?.has(l.linkedPlacementId ?? l.id))
     .map((l) => l.linkedPlacementId ? `${l.name} (${l.linkedPlacementId})` : l.name);
+  const linkLimits = routeLinkLimits(ctx, unreadLinks);
 
   return onCompleteWorking(ctx, "routes.suggestConduit", (model) => {
     const units = unitSystemOf(model);
@@ -384,7 +388,7 @@ export function suggestConduitRoutes(ctx: ScriptContext, spec: ConduitRouteSugge
       if (!blocked.length && !close.length) {
         for (const f of evaluateClashes(trial.model, { ids: [...ids], types: ["hard", "clearance", "dedicated_space"], includeLinked: false })) (isNotChecked(f) ? unknown : blocked).push(f.message);
       }
-      if (unreadLinks.length) unknown.push(`Linked models weren't read: ${unreadLinks.join(", ")}. Set reads.linked to true, and check that they are loaded.`);
+      unknown.push(...linkLimits);
       const status = blocked.length ? "blocked" : close.length ? "too_close" : unknown.length ? "unknown" : "clear";
       return {
         status, reasons: [...new Set([...blocked, ...close, ...unknown])],
@@ -405,7 +409,7 @@ export function suggestConduitRoutes(ctx: ScriptContext, spec: ConduitRouteSugge
     const notChecked = [
       "Routes at another height, off square, with a rise or drop, or through a wall or floor weren't tried.",
       ...(found.unplaced.length ? [`${found.unplaced.length} planned part${found.unplaced.length === 1 ? " has" : "s have"} no place yet, so ${found.unplaced.length === 1 ? "it wasn't" : "they weren't"} measured.`] : []),
-      ...(unreadLinks.length ? [`Linked models weren't read: ${unreadLinks.join(", ")}.`] : []),
+      ...linkLimits,
       ...(linked.length ? ["Linked models were measured by the box round each element, so a route near one can't be shown to be clear."] : []),
     ];
     const more = {

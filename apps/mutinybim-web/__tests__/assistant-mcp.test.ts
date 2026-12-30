@@ -9,7 +9,7 @@
  * and a model shared view-only staying view-only.
  */
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -17,7 +17,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { CORE_TOOLS, CORE_TOOL_BUDGET, PACK_CONTROL_TOOL, toolFamily } from "@permitzip/bim-mcp";
-import { AgentSession } from "@permitzip/bim-sync";
+import { AgentSession, SyncClient } from "@permitzip/bim-sync";
 import { WebSocket } from "ws";
 import { createUploads } from "../src/uploads";
 import { ifcReferences, placement, withIfcVersion } from "../src/ifc-references";
@@ -629,6 +629,38 @@ test("an approval's title names the model and what changes, never the model's id
   expect(approvalTitle({ summary: "save 2 part types (Fan, Coil) and the script version to the library", modelId: "", modelName: "your script library" })).toBe("Save 2 part types (Fan, Coil) and the script version to the library");
 });
 
+test("an assistant can find a shared model after 40 owned models and loses it when sharing ends", async () => {
+  const owner = await signUp("owner@example.test", "Alex");
+  const viewer = await signUp("viewer@example.test", "Bea");
+  const ownerId = (await app?.db.userByEmail("owner@example.test"))?.id;
+  const userId = (await app?.db.userByEmail("viewer@example.test"))?.id;
+  if (!app || !ownerId || !userId) throw new Error("Missing fixture accounts");
+  // Only the shared model needs a drawing. Fill the first page with catalog rows.
+  for (let i = 0; i < 40; i++) {
+    await app.db.createModel({ id: `m-owned-${i}`, ownerId: userId, name: `Office ${i}` });
+  }
+  const modelId = await makeModel(owner, "Shared hall");
+  await app.db.share({ modelId, userId, role: "view", invitedBy: ownerId });
+  const { access } = await signInAssistant(viewer);
+  const client = await connect(access);
+  const summary = (model_id: string) => client.callTool({ name: "bim_model_summary", arguments: { model_id } });
+  try {
+    const first = textOf(await summary("list"));
+    expect(first.match(/Office /g)).toHaveLength(40);
+    expect(first).not.toContain(modelId);
+    expect(first).toContain("list:2");
+    expect(client.getInstructions()).toContain("list:2");
+    const second = textOf(await summary("list:2"));
+    expect(second).toContain(`Shared hall (model_id ${modelId}, view only, shared by Alex)`);
+    expect(second).not.toMatch(/Office |list:3/);
+    expect((await summary(modelId)).isError).toBeFalsy();
+    await app.db.unshare(modelId, userId, ownerId);
+    expect(textOf(await summary("list"))).not.toContain("list:2");
+    expect(textOf(await summary("list:2"))).toContain('model_id "list"');
+    expect((await summary(modelId)).isError).toBe(true);
+  } finally { await client.close(); }
+}, 30_000);
+
 test("an assistant lists East plant once and reads its new role in the same session", async () => {
   const alex = await signUp("alex@example.test", "Alex");
   const bea = await signUp("bea@example.test", "Bea");
@@ -818,6 +850,125 @@ test("two teams, an overlapping member and an invited reviewer keep their exact 
   }
 }, 30_000);
 
+test("hosted PDF upload stores the checked bytes once, only after explicit approval for the named shared model", async () => {
+  await app?.close();
+  const original = await readFile(path.resolve("packages/bim-script/examples/fixtures/g19-synthetic-drawing.pdf"));
+  const digest = "sha384:" + createHash("sha384").update(original).digest("hex");
+  const encoded = original.toString("base64");
+  const values: Record<string, string> = { name: "sample.pdf" };
+  encoded.match(/.{1,400}/g)?.forEach((part, index) => { values["part" + index] = part; });
+  let model = "", saved = "", reserved = "", count = 0;
+  const objects = new Map<string, Uint8Array<ArrayBuffer>>();
+  const fetchImpl: Fetch = async (input, init) => {
+    const { pathname } = new URL(input);
+    if (pathname.endsWith("/rpc/web_upload_usage")) return Response.json({ quota: 50000, used: 0, reserved: 0, categories: {} });
+    if (pathname.includes("/bucket/")) return Response.json({ public: false });
+    if (pathname.endsWith("/rpc/web_reserve_upload")) {
+      const body = JSON.parse(String(init?.body));
+      if (body.p_model !== model || body.p_size !== original.length || body.p_category !== "drawing") return Response.json("denied");
+      reserved = body.p_id;
+      return Response.json("reserved");
+    }
+    if (pathname.includes("/uploads/")) {
+      const key = pathname.split("/uploads/")[1] ?? "";
+      if (init?.method === "POST") {
+        if (objects.has(key)) return new Response(null, { status: 409 });
+        objects.set(key, Uint8Array.from(init.body as Uint8Array));
+        return Response.json({});
+      }
+      const bytes = objects.get(key);
+      return bytes ? new Response(bytes) : new Response(null, { status: 404 });
+    }
+    if (pathname.endsWith("/rpc/web_commit_upload")) {
+      saved = JSON.parse(String(init?.body)).p_id;
+      count++;
+      return Response.json(saved === reserved);
+    }
+    return Response.json([]);
+  };
+  const backend = { url: "https://example.test", secretKey: "test", fetchImpl };
+  const uploads = createUploads(webRest(backend), { id: "test", managed: managedFiles(backend) });
+  app = createApp(config(Number(new URL(base).port)), {
+    editor: false, approvalWaitMs: 500, storage: context => ({ ...createLocalWebStorage(context), uploads }),
+  });
+  await app.listen();
+  const owner = await signUp("owner@example.com", "Owner");
+  model = await makeModel(owner, "Entry model");
+  const viewer = await signUp("viewer@example.com", "Viewer");
+  const ownerId = (await app.db.userByEmail("owner@example.com"))?.id;
+  const viewerId = (await app.db.userByEmail("viewer@example.com"))?.id;
+  if (!ownerId || !viewerId) throw new Error("Missing synthetic accounts");
+  expect(await app.db.share({ modelId: model, userId: viewerId, invitedBy: ownerId, role: "view" })).toBe(true);
+  const asked: string[] = [];
+  let accept = false;
+  const { access } = await signInAssistant(owner);
+  const client = await connect(access, "/mcp", message => {
+    asked.push(message);
+    return accept ? "accept" : "decline";
+  });
+  const reader = await connect((await signInAssistant(viewer)).access);
+  try {
+    const call = async (name: string, args: Record<string, unknown>, who = client) =>
+      JSON.parse(textOf(await who.callTool({ name, arguments: args })));
+    const { script } = await call("bim_script_reference", { topic: "pdf-upload" });
+    const target = { branch: "main", model_id: model, script };
+    expect(await call("bim_check_output", target)).toMatchObject({ ok: true });
+    const preview = { ...target, values };
+    expect(await call("bim_run_script", preview, reader)).toMatchObject({ status: "refused" });
+    for (const args of [{ ...preview, branch: "other" }, { ...preview, values: { ...values, name: "../sample.pdf" } },
+      { ...preview, values: { ...values, part0: "https://example.test/test.pdf" } }])
+      expect(await call("bim_run_script", args)).toMatchObject({ status: "refused" });
+    const result = await call("bim_run_script", preview);
+    expect(result).toMatchObject({ status: "preview", apply_with: { args: { values: { digest, name: values.name } } } });
+    expect(JSON.stringify(result)).not.toContain(encoded.slice(0, 80));
+    const { tool, args } = result.apply_with;
+    expect(await call(tool, args, reader)).toMatchObject({ status: "refused" });
+    expect(await call(tool, { ...args, values: { ...args.values, name: "other.pdf" } })).toMatchObject({ status: "refused" });
+    expect(asked).toHaveLength(0);
+    expect(await call(tool, args)).toMatchObject({ status: "refused" });
+    expect(reserved).toBe("");
+    accept = true;
+    const chunks = { name: "sample.pdf", totalBytes: String(original.length) };
+    const receiving = await call("bim_run_script", { ...target, values: { ...chunks, part0: values.part0 } });
+    expect(receiving).toMatchObject({ status: "receiving", offset: "300" });
+    const rest: Record<string, string> = { ...chunks, upload: receiving.upload, offset: receiving.offset };
+    encoded.slice(400).match(/.{1,400}/g)?.forEach((part, index) => { rest["part" + index] = part; });
+    const next = (await call("bim_run_script", { ...target, values: rest })).apply_with.args;
+    expect(next.values.digest).toBe(digest);
+    // Some clients start a fresh MCP transport for every call. Only the original grant may finish a preview.
+    const unrelated = jest.fn(() => "accept" as const);
+    const other = await connect((await signInAssistant(owner)).access, "/mcp", unrelated);
+    try {
+      expect(await call(tool, next, other)).toMatchObject({ status: "refused" });
+      expect(unrelated).not.toHaveBeenCalled();
+    } finally { await other.close(); }
+    const prompts: string[] = [];
+    let concurrent: unknown;
+    let savesWhileWaiting = -1;
+    const resumed = await connect(access, "/mcp", async message => {
+      prompts.push(message);
+      // A retry on the first transport while the person is reading the new prompt.
+      concurrent = await call(tool, next);
+      savesWhileWaiting = count;
+      return "accept" as const;
+    });
+    const reply = await call(tool, next, resumed).finally(() => resumed.close());
+    expect(concurrent).toMatchObject({ status: "refused", nothing_changed: true, message: expect.stringMatching(/already.*approval/i) });
+    expect(savesWhileWaiting).toBe(0);
+    expect(asked).toHaveLength(1); // The initial decline only.
+    expect(prompts.join(" ")).not.toContain(encoded.slice(0, 80));
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain(digest);
+    expect(reply).toMatchObject({ status: "saved", assetRef: reserved, digest });
+    expect(asked.join(" ")).toContain(digest);
+    expect(asked.join(" ")).not.toContain(encoded.slice(0, 80));
+    expect(saved).toBe(reserved);
+    expect(objects.get(saved + "/0")).toEqual(Uint8Array.from(original));
+    expect(await call(tool, next)).toMatchObject({ status: "refused" });
+    expect(count).toBe(1);
+  } finally { await client.close(); await reader.close(); }
+}, 60_000);
+
 test("hosted IFC placement pins Main, link, version and adjustment through approval and Update file", async () => {
   await app?.close();
   const referenceId = randomUUID(), expectedVersionId = randomUUID();
@@ -954,6 +1105,225 @@ test("hosted IFC placement pins Main, link, version and adjustment through appro
   } finally { await client.close(); await reader.close(); }
 }, 120000);
 
+test("hosted IFC link script lists model Files IFCs, previews without mutating, links through approval, and enforces access", async () => {
+  await app?.close();
+  const studioBytes = await readFile(new URL("../../../scripts/bim/studio.ifc", import.meta.url));
+  const corruptBytes = Buffer.from("not an ifc file at all");
+  const studioFileId = randomUUID();
+  const corruptFileId = randomUUID();
+  const pdfFileId = randomUUID();
+  const otherModelFileId = randomUUID();
+  const storedObjects = new Map<string, Uint8Array>([
+    [studioFileId + "/0", studioBytes],
+    [corruptFileId + "/0", corruptBytes],
+  ]);
+  let model = "";
+  let otherModel = "";
+  let saves = 0;
+  const refs: { revision: number; data: IfcReference }[] = [];
+
+  const fetchImpl: Fetch = async (input, init) => {
+    const url = new URL(String(input));
+    const pathname = url.pathname;
+    if (pathname.endsWith("/rpc/web_upload_usage")) {
+      return Response.json({ quota: 100_000_000, used: studioBytes.length + corruptBytes.length, reserved: 0, categories: { ifc: studioBytes.length + corruptBytes.length } });
+    }
+    if (pathname.includes("/bucket/")) return Response.json({ public: false });
+    if (pathname.includes("/uploads/")) {
+      const key = pathname.split("/uploads/")[1] ?? "";
+      if (init?.method === "POST") {
+        if (storedObjects.has(key)) return new Response(null, { status: 409 });
+        storedObjects.set(key, Uint8Array.from(init.body as Uint8Array));
+        return Response.json({});
+      }
+      const bytes = storedObjects.get(key);
+      return bytes ? new Response(Buffer.from(bytes)) : new Response(null, { status: 404 });
+    }
+    if (pathname.endsWith("/storage_cleanup")) {
+      return Response.json({});
+    }
+    if (pathname.endsWith("/storage_uploads")) {
+      const m = url.searchParams.get("model_id");
+      const id = url.searchParams.get("id");
+      const audience = url.searchParams.get("audience");
+      const all = [
+        { id: studioFileId, model_id: model, size_bytes: studioBytes.length, name: "studio.ifc", category: "ifc", audience: "all", storage_backend_id: "test", committed: true },
+        { id: corruptFileId, model_id: model, size_bytes: corruptBytes.length, name: "broken.ifc", category: "ifc", audience: "all", storage_backend_id: "test", committed: true },
+        { id: pdfFileId, model_id: model, size_bytes: 512, name: "plan.pdf", category: "drawing", audience: "all", storage_backend_id: "test", committed: true },
+        { id: otherModelFileId, model_id: otherModel, size_bytes: studioBytes.length, name: "elsewhere.ifc", category: "ifc", audience: "all", storage_backend_id: "test", committed: true },
+      ];
+      return Response.json(all.filter((r) => (!m || "eq." + r.model_id === m) && (!id || "eq." + r.id === id) && (!audience || "eq." + r.audience === audience)));
+    }
+    if (pathname.endsWith("/web_ifc_references")) {
+      if (url.searchParams.get("model_id") !== "eq." + model) return Response.json([]);
+      const id = url.searchParams.get("id");
+      return Response.json(refs.filter((r) => !id || "eq." + r.data.id === id));
+    }
+    if (pathname.endsWith("/rpc/web_save_ifc")) {
+      const body = JSON.parse(String(init?.body)) as { p_model: string; p_id: string; p_revision: number; p_data: IfcReference };
+      if (body.p_model !== model) return Response.json(false);
+      const existing = refs.find((r) => r.data.id === body.p_id);
+      if (existing && existing.revision !== body.p_revision) return Response.json(false);
+      if (!existing && body.p_revision !== 0) return Response.json(false);
+      saves++;
+      if (existing) {
+        existing.revision++;
+        existing.data = body.p_data;
+      } else {
+        refs.push({ revision: 1, data: body.p_data });
+      }
+      return Response.json(true);
+    }
+    return Response.json([]);
+  };
+
+  const backend = { url: "https://example.test", secretKey: "test", fetchImpl };
+  const db = webRest(backend), managed = managedFiles(backend), uploads = createUploads(db, { id: "test", managed });
+  const ifc = ifcReferences(db, uploads, managed);
+  app = createApp(config(Number(new URL(base).port)), {
+    editor: false,
+    approvalWaitMs: 500,
+    storage: (context) => ({ ...createLocalWebStorage(context), uploads, ifc }),
+  });
+  await app.listen();
+  const owner = await signUp("owner-link@example.com", "Owner Link");
+  const viewer = await signUp("viewer-link@example.com", "Viewer Link");
+  model = await makeModel(owner, "Host Model");
+  otherModel = await makeModel(owner, "Other Model");
+  const ownerId = (await app.db.userByEmail("owner-link@example.com"))?.id;
+  const viewerId = (await app.db.userByEmail("viewer-link@example.com"))?.id;
+  if (!ownerId || !viewerId) throw new Error("Missing synthetic accounts");
+  expect(await app.db.share({ modelId: model, userId: viewerId, invitedBy: ownerId, role: "view" })).toBe(true);
+
+  const asked: string[] = [];
+  let responseMode: "accept" | "decline" | "cancel" = "accept";
+  const client = await connect((await signInAssistant(owner)).access, "/mcp", (message) => {
+    asked.push(message);
+    return responseMode;
+  });
+  const reader = await connect((await signInAssistant(viewer)).access);
+
+  try {
+    const tools = (await client.listTools()).tools;
+    expect(tools.length).toBeLessThanOrEqual(CORE_TOOL_BUDGET);
+    for (const name of ["bim_run_script", "bim_apply_output"]) {
+      const schema = tools.find((t) => t.name === name)?.inputSchema;
+      expect(JSON.stringify(schema).includes("ifc-link")).toBe(true);
+    }
+    const call = async (name: string, args: Record<string, unknown>, who = client) =>
+      JSON.parse(textOf(await who.callTool({ name, arguments: args })));
+
+    const refHelp = await call("bim_script_reference", { topic: "ifc-link" });
+    expect(refHelp).toMatchObject({ script: { key: "host.ifc-link", version: "1" } });
+    const target = { branch: "main", model_id: model, script: refHelp.script };
+    expect(await call("bim_check_output", target)).toMatchObject({ ok: true });
+
+    // Owner and viewer both list only this model's IFCs; private model is refused for viewer.
+    expect(await call("bim_run_script", target)).toMatchObject({
+      canEdit: true,
+      files: [
+        { fileId: studioFileId, name: "studio.ifc", sizeBytes: studioBytes.length, linked: false, linkable: true },
+        { fileId: corruptFileId, name: "broken.ifc", sizeBytes: corruptBytes.length, linked: false, linkable: true },
+      ],
+    });
+    expect(await call("bim_run_script", target, reader)).toMatchObject({
+      canEdit: false,
+      files: expect.arrayContaining([expect.objectContaining({ fileId: studioFileId, linked: false })]),
+    });
+    expect(await call("bim_run_script", { ...target, model_id: otherModel }, reader)).toMatchObject({ status: "refused" });
+
+    // Refuses wrong-model file, non-IFC file, non-main branch, and viewer preview.
+    for (const bad of [
+      { ...target, values: { fileId: otherModelFileId } },
+      { ...target, values: { fileId: pdfFileId } },
+      { ...target, branch: "study", values: { fileId: studioFileId } },
+    ]) {
+      expect(await call("bim_run_script", bad)).toMatchObject({ status: "refused", nothing_changed: true });
+    }
+    expect(await call("bim_run_script", { ...target, values: { fileId: studioFileId } }, reader)).toMatchObject({ status: "refused", nothing_changed: true });
+
+    // Preview creates nothing and leaves model revision unchanged.
+    const revBefore = (await app.models.head(model))?.revision;
+    const preview = await call("bim_run_script", { ...target, values: { fileId: studioFileId, label: "Studio Arch", discipline: "architecture" } });
+    expect(preview).toMatchObject({
+      status: "preview",
+      nothing_changed: true,
+      file: { fileId: studioFileId, name: "studio.ifc", sizeBytes: studioBytes.length },
+      link: { label: "Studio Arch", discipline: "architecture" },
+    });
+    expect(saves).toBe(0);
+    expect(refs).toHaveLength(0);
+    expect((await app.models.head(model))?.revision).toBe(revBefore);
+
+    const { tool, args } = preview.apply_with;
+    // Viewer and tampered args refused before approval.
+    expect(await call(tool, args, reader)).toMatchObject({ status: "refused", nothing_changed: true });
+    expect(await call(tool, { ...args, values: { fileId: studioFileId, label: "Tampered", discipline: "architecture" } })).toMatchObject({ status: "refused", nothing_changed: true });
+    expect(asked).toHaveLength(0);
+
+    // Unanswered approval box leaves nothing linked and waits on /approvals/.
+    responseMode = "cancel";
+    const unanswered = await call(tool, args);
+    expect(unanswered).toMatchObject({ status: "refused", message: expect.stringContaining("/approvals/") });
+    expect(saves).toBe(0);
+
+    // Declined approval links nothing.
+    responseMode = "decline";
+    expect(await call(tool, args)).toMatchObject({ status: "refused", nothing_changed: true });
+    expect(saves).toBe(0);
+
+    // Approved apply converts studio.ifc via shared ifcReferences and saves the link.
+    responseMode = "accept";
+    const saved = await call(tool, args);
+    expect(saved).toMatchObject({
+      status: "saved",
+      fileId: studioFileId,
+      name: "studio.ifc",
+      label: "Studio Arch",
+      discipline: "architecture",
+    });
+    expect(saves).toBe(1);
+    expect(refs).toHaveLength(1);
+    expect(await ifc.session(model)).toMatchObject([{ id: saved.referenceId, label: "Studio Arch", discipline: "architecture" }]);
+
+    // List now reports studio.ifc as linked; duplicate apply and duplicate preview are refused.
+    expect(await call("bim_run_script", target, reader)).toMatchObject({
+      files: expect.arrayContaining([
+        expect.objectContaining({
+          fileId: studioFileId,
+          linked: true,
+          linkedReferences: [expect.objectContaining({ referenceId: saved.referenceId, label: "Studio Arch", current: true })],
+        }),
+      ]),
+    });
+    expect(await call(tool, args)).toMatchObject({ status: "refused", nothing_changed: true });
+    expect(await call("bim_run_script", { ...target, values: { fileId: studioFileId } })).toMatchObject({ status: "refused", nothing_changed: true });
+    expect(saves).toBe(1);
+
+    // Corrupt IFC file returns a clear conversion failure without saving.
+    const badPreview = await call("bim_run_script", { ...target, values: { fileId: corruptFileId, label: "Broken" } });
+    const badApply = await call(badPreview.apply_with.tool, badPreview.apply_with.args);
+    expect(badApply).toMatchObject({ status: "refused", code: "conversion_failed", nothing_changed: true });
+    expect(saves).toBe(1);
+
+    // Revoking assistant grant during final revision load prevents the write.
+    const revokePreview = await call("bim_run_script", { ...target, values: { fileId: corruptFileId, label: "Revoked" } });
+    const host = app;
+    const head = host.models.headFor.bind(host.models);
+    jest.spyOn(host.models, "headFor").mockImplementationOnce(async (...ids) => {
+      const current = await head(...ids);
+      await host.db.deleteAssistantGrantsOf(ownerId);
+      return current;
+    });
+    const revoked = await call(revokePreview.apply_with.tool, revokePreview.apply_with.args);
+    expect(revoked).toMatchObject({ status: "refused", nothing_changed: true });
+    expect(saves).toBe(1);
+  } finally {
+    await client.close();
+    await reader.close();
+  }
+}, 120000);
+
 test("hosted IFC summaries use each authorized model even during concurrent reads", async () => {
   await app?.close();
   const read = jest.fn(async (model: string, allowed: () => Promise<boolean>) => {
@@ -965,6 +1335,8 @@ test("hosted IFC summaries use each authorized model even during concurrent read
     storage: context => ({
       ...createLocalWebStorage(context),
       ifc: { registrationEmpty: async () => false, revisions: async () => [], plans: async () => ({ backgrounds: [], skipped: [] }), surfaces: read, open: async () => null, reap: async () => {}, change: async () => null,
+        changeOutcome: async () => ({ ok: false as const, reason: "invalid" as const }),
+        conversionStatus: () => ({ busy: false, fileId: null }),
         isCurrentSource: async () => false,
         panel: async () => { throw new Error("Unexpected panel read"); }, session: async () => [] },
     }),
@@ -985,6 +1357,24 @@ test("hosted IFC summaries use each authorized model even during concurrent read
     expect(read.mock.calls.map(c => c[0]).sort()).toEqual([a, b].sort());
   } finally { await client.close(); }
 }, 30000);
+
+test("an assistant's call never has the whole model written out and read back", async () => {
+  const cookie = await signUp("sam@example.com", "Sam Example");
+  const modelId = await makeModel(cookie, "Sample Warehouse");
+  const { access } = await signInAssistant(cookie);
+  const client = await connect(access);
+  const text = jest.spyOn(SyncClient.prototype, "receive");
+  try {
+    const summary = textOf(await client.callTool({ name: "bim_model_summary", arguments: { project_id: HOSTED_PROJECT_ID, model_id: modelId } }));
+    expect(summary).toContain("elementCount");
+    // Small messages still come as text, so the spy saw this session.
+    expect(text).toHaveBeenCalled();
+    expect(text.mock.calls.filter(([data]) => data.startsWith('{"type":"welcome'))).toEqual([]);
+  } finally {
+    text.mockRestore();
+    await client.close();
+  }
+});
 
 test("a model shared view-only: the assistant reads it but can't change it, and is never asked to approve", async () => {
   const sam = await signUp("sam@example.com", "Sam Example");

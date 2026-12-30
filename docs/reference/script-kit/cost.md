@@ -8,6 +8,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 - [`cost.procurementPlanDigest`](#costprocurementplandigest): Pin a separately retained procurement plan before reviewing it.
 - [`cost.reviewProcurement`](#costreviewprocurement): Review procurement-only rows against exact named budget and estimate inputs and retained schedule citations, purchased quantities and phase windows.
+- [`cost.reviewMilestones`](#costreviewmilestones): Which contract milestones have their documents and an accepted review on record (#2347). plan: { scopeId, contract, milestones: [{ id, trigger: advance | delivery | commissioning | acceptance, shareBasisPoints, decision, documents: [slot names] }] }. register: { entries: [{ milestoneId, slot, document, receivedOn, review?: { decision: accepted | rejected, on, source } }] }.
 - [`cost.reviewProcurementScopeSet`](#costreviewprocurementscopeset): Review retained procurement ledgers side by side.
 - [`cost.auditIntegrity`](#costauditintegrity): Compare the model with a pinned price in its original phase or across the whole job.
 - [`cost.captureBaseline`](#costcapturebaseline): Capture an immutable, digest-pinned PricingBaseline from the working model and a PricedTakeoff.
@@ -19,12 +20,16 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`cost.wallPaintReview`](#costwallpaintreview): Check a saved cost.wallPaint result against one worked now with the same options. status is current, or stale once a wall, opening, finish, room or recipe behind it changed; rows then name the faces with their net area before and now, and recipes the ones whose figures differ, even where the revision was not moved on.
 - [`cost.convertCurrency`](#costconvertcurrency): Preserve an approved native amount beside a pinned currency view.
 - [`cost.fromPricedTakeoff`](#costfrompricedtakeoff): Bridge a live PricedTakeoff (computed in-memory by cost.price() from a party's private price book against the model's QTO quantities) into a canonical, digest-pinned detail_estimate PinnedCostReport ready for cost.reconcile().
+- [`cost.fromPricedDelta`](#costfrompriceddelta): Turn the change order lines cost.priceDelta priced into a digest-pinned PinnedCostReport (kind approved_budget or detail_estimate, as you say) for cost.checkReport and cost.reconcile.
 - [`cost.proForma`](#costproforma): A schematic development pro forma of the working model, one column per design phase (phaseCreated), 4D construction stage, building or the whole project: gross floor area by use from each floor's use tag (struct.occupancy, measured as cost.takeoff measures it), dwelling units (elements tagged development.unit_type) and parking stalls (development.parking_stalls or civil.stall_count) from the model when drawn, else from the inputs; then hard cost (per ft2/m2, per unit or per stall), soft cost, land, total development cost, gross potential rent, vacancy, EGI, opex, NOI, yield on cost, value at the cap rate, profit, margin and residual land value. `sources` says whether each count came from the model or an input; `warnings` names untagged or unmapped floors, zero areas, inputs in conflict with the model's counts, and opex, vacancy or soft cost nobody gave (the figures then include none; give 0 to mean none); `table` is a printable summary.
 - [`cost.price`](#costprice): Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns).
 - [`cost.priceDelta`](#costpricedelta): Price a change order's quantity lines (`+184 ft of 26 25 00`) with one party's private CostSourceDef, in memory.
 - [`cost.caseworkRuns`](#costcaseworkruns): Total length of casework (cabinet) runs, in mm: pieces that stand end to end on one line with the same depth, height and base become one run, with their element ids in order.
 - [`cost.layerTakeoff`](#costlayertakeoff): Measure each material layer of the walls, slabs and roofs: areaM2 and volumes in m³ by material, layer function, thickness and element kind, with the source elementIds.
+- [`cost.catalogMatch`](#costcatalogmatch): Match the materials in the model's walls, slabs and roofs, and any other component ids you give (such as a paint recipe's products), to records of product catalogs you supply.
 - [`cost.layerPackages`](#costlayerpackages): Count the whole boards, boxes or rolls the material layers of walls, slabs and roofs take: gypsum board, sheathing, insulation board, or floor tile where the tile is a layer of the slab.
+- [`cost.finishAssembly`](#costfinishassembly): Works out a finish recipe with several materials on the walls, floors and ceilings you name: board, sheathing, membrane, cladding, tile, mortar, bead, sealant.
+- [`cost.runInsulation`](#costruninsulation): How much insulation the duct and pipe runs carry, read from each run's own wrap or liner.
 - [`cost.tileLayout`](#costtilelayout): Lay a tile pattern over one slab, room or floor finish and count it: whole tiles, cut tiles by size, the smallest cut, and the tiles and boxes to order.
 - [`cost.versionDelta`](#costversiondelta): The quantity change between two saved versions of this model (what changed between issue 1 and issue 2 of a set).
 - [`cost.quantityChange`](#costquantitychange): The quantity change some elements make to the model as it stands: the model without them against the model with them (what an issue that added a storm network adds).
@@ -46,6 +51,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`cost.fundingMapDigest`](#costfundingmapdigest): Pin a retained funding classification map.
 - [`cost.reviewFunding`](#costreviewfunding): Report declared classifications, exact estimate lines, bounded saved quantity contributors and spatial split candidates.
 - [`cost.reconcile`](#costreconcile): Compare exact approved budget and detailed estimate snapshots with the same scope and currency.
+- [`cost.sourceFromTable`](#costsourcefromtable): A private price list from a pasted table of unit rates: CSV or tab-separated text with a header row, pasted into the script (scripts read no files, and a text parameter holds at most 400 characters), and columns naming the table's code, measure (qto.length, qto.area, qto.count, ...), per (unit), rate and optional description and currency columns. target says what the code column holds: { system } for classification codes, or { selector } for classId, groupKey, typeId, sizeGroup or systemKind.
 - [`cost.checkReport`](#costcheckreport): Check a supplied budget or estimate's own arithmetic before it is pinned.
 - [`cost.reportDigest`](#costreportdigest): Pin a retained structured cost report's canonical JSON on the source side.
 
@@ -165,6 +171,65 @@ export default defineScript({
 
 </details>
 
+## cost.reviewMilestones
+
+Which contract milestones have their documents and an accepted review on record (#2347). plan: { scopeId, contract, milestones: [{ id, trigger: advance | delivery | commissioning | acceptance, shareBasisPoints, decision, documents: [slot names] }] }. register: { entries: [{ milestoneId, slot, document, receivedOn, review?: { decision: accepted | rejected, on, source } }] }. Every document, decision and review is cited by id, revision and digest (sha384 or sha512 preferred). One row per milestone, first match wins: evidence_changed (an opts.observed digest for the same document revision differs from the pinned one), rejected, documents_missing (with the missing slots), awaiting_decision, accepted_evidence_recorded. shares says whether the shares add up to more than the whole scope. A document check, not a payment tool: every row says no invoice was created, no milestone was marked complete and no amount was worked out. Reads no model.
+
+```ts
+reviewMilestones(plan: MilestonePlan, register: MilestoneRegister, opts?: { readonly observed?: readonly MilestoneObservedDocument[] }): MilestoneReview
+```
+
+Topics: contract, milestone, delivery, commissioning, acceptance, advance, document register, evidence, cost, G-901
+
+Search phrases: which contract milestones have their documents, do we have the delivery letter and an accepted review, milestone document register, contract milestone evidence, payment milestone documents
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { cost, defineScript, type MilestonePlan, type MilestoneRegister } from "@permitzip/bim-script";
+
+// Synthetic pins. A real register cites each document's sha384 or sha512 digest.
+const pin = (c: string) => "sha384:" + c.repeat(96);
+const cite = (id: string, c: string) => ({ id, revision: "A", digest: pin(c) });
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const plan: MilestonePlan = {
+      scopeId: "pump-supply",
+      contract: cite("CON-22-11", "0"),
+      milestones: [
+        { id: "Advance", trigger: "advance", shareBasisPoints: 1000, decision: cite("DEC-3", "1"), documents: ["advance bond"] },
+        { id: "Delivery", trigger: "delivery", shareBasisPoints: 6000, decision: cite("DEC-3", "1"), documents: ["delivery note", "test report"] },
+        { id: "Commissioning", trigger: "commissioning", shareBasisPoints: 2000, decision: cite("DEC-3", "1"), documents: ["commissioning sheet"] },
+        { id: "Acceptance", trigger: "acceptance", shareBasisPoints: 1000, decision: cite("DEC-3", "1"), documents: ["acceptance letter"] },
+      ],
+    };
+    const register: MilestoneRegister = {
+      entries: [
+        { milestoneId: "Advance", slot: "advance bond", document: cite("BOND-1", "2"), receivedOn: "2027-01-04",
+          review: { decision: "accepted", on: "2027-01-06", source: cite("RVW-1", "3") } },
+        { milestoneId: "Delivery", slot: "delivery note", document: cite("DN-1", "4"), receivedOn: "2027-03-10",
+          review: { decision: "accepted", on: "2027-03-11", source: cite("RVW-2", "5") } },
+        { milestoneId: "Commissioning", slot: "commissioning sheet", document: cite("CX-1", "6"), receivedOn: "2027-04-20",
+          review: { decision: "rejected", on: "2027-04-22", source: cite("RVW-3", "7") } },
+        { milestoneId: "Acceptance", slot: "acceptance letter", document: cite("ACC-1", "8"), receivedOn: "2027-05-02" },
+      ],
+    };
+    // The bond as the script read it today: a different digest from the one on record.
+    const read = cost.reviewMilestones(plan, register, { observed: [{ id: "BOND-1", revision: "A", digest: pin("9") }] });
+    ctx.report("Milestones", read.totals);
+    ctx.report("Rows", read.rows.map((r) => ({ id: r.id, trigger: r.trigger, status: r.status, missing: r.missing, invoiceCreated: r.invoiceCreated })));
+    ctx.report("Shares", read.shares.words);
+  },
+});
+```
+
+</details>
+
 ## cost.reviewProcurementScopeSet
 
 Review retained procurement ledgers side by side. Keep matching local item keys separate by project and scope. No cross-scope or BIM quantity totals.
@@ -253,7 +318,7 @@ export default defineScript({
       visibility: { kind: "party_only" as const },
       rates: () => [
         {
-          classification: { system: "firm:csi_2018", code: "26 25 00", label: "Busway" },
+          classification: { system: "firm:csi_2018", code: "26 25 00" },
           unitRate: { minor: 28500, currency: "USD" },
           breakdown: { material: { minor: 18500, currency: "USD" }, labor: { hoursPerUnit: 0.45, ratePerHour: { minor: 11500, currency: "USD" }, crew: "Elec-2" } },
           measure: "qto.length",
@@ -302,7 +367,7 @@ export default defineScript({
       visibility: { kind: "party_only" as const },
       rates: () => [
         {
-          classification: { system: "firm:csi_2018", code: "26 25 00", label: "Busway" },
+          classification: { system: "firm:csi_2018", code: "26 25 00" },
           unitRate: { minor: 28500, currency: "USD" },
           breakdown: { material: { minor: 18500, currency: "USD" }, labor: { hoursPerUnit: 0.45, ratePerHour: { minor: 11500, currency: "USD" }, crew: "Elec-2" } },
           measure: "qto.length",
@@ -322,13 +387,13 @@ export default defineScript({
 
 ## cost.compareBids
 
-Hot-swap and level 2+ contractor bids, engineer estimates, or schematic pro formas directly against the working 3D model without mutating the model. Flags scope a bid left out or priced only in part (`scopeGaps`), labor hours, and the lowest bidder and spread per line among bids for its whole quantity.
+Hot-swap and level 2+ contractor bids, engineer estimates, or schematic pro formas directly against the working 3D model without mutating the model. Flags scope a bid left out or priced only in part (`scopeGaps`), labor hours, and the lowest bidder and spread per line among bids for its whole quantity. With `scope: <bid package>` (a package as cost.bidPackages takes it, or one it returned) the bids are leveled within that package alone: it is split again on this revision and phase, only its elements are priced and checked, so other trades' codes are no gap, and the answer's `scope` gives the package id, label, elementIds and unmatchedCodes. A scope needs reads: { all: true }.
 
 ```ts
 compareBids(ctx: ScriptContext, sourceIds: readonly string[], reader: ReaderParty, options?: CompareCostSourcesOptions): BidLevelingComparison
 ```
 
-Topics: cost, bids, bid leveling, contractor, hot swap, scope gaps, 5d
+Topics: cost, bids, bid leveling, contractor, hot swap, scope gaps, bid package, bids per package, trade, 5d
 
 <details><summary>Example script</summary>
 
@@ -350,7 +415,7 @@ export default defineScript({
       visibility: { kind: "party_only" as const },
       rates: () => [
         {
-          classification: { system: "firm:csi_2018", code: "26 25 00", label: "Busway" },
+          classification: { system: "firm:csi_2018", code: "26 25 00" },
           unitRate: { minor: 28500, currency: "USD" },
           breakdown: { material: { minor: 18500, currency: "USD" }, labor: { hoursPerUnit: 0.45, ratePerHour: { minor: 11500, currency: "USD" }, crew: "Elec-2" } },
           measure: "qto.length",
@@ -730,7 +795,7 @@ export default defineScript({
       visibility: { kind: "party_only" as const },
       rates: () => [
         {
-          classification: { system: "firm:csi_2018", code: "26 25 00", label: "Busway" },
+          classification: { system: "firm:csi_2018", code: "26 25 00" },
           unitRate: { minor: 28500, currency: "USD" },
           breakdown: { material: { minor: 18500, currency: "USD" }, labor: { hoursPerUnit: 0.45, ratePerHour: { minor: 11500, currency: "USD" }, crew: "Elec-2" } },
           measure: "qto.length",
@@ -742,6 +807,95 @@ export default defineScript({
     const priced = cost.price(ctx, "owner-csi", "owner-1", { sources: [book] });
     const pinned = cost.fromPricedTakeoff(priced, { id: "live-qto", revision: "rev-1", scope: { projectId: "demo", scopeId: "campus", basis: "direct_cost", currency: "USD" } });
     ctx.report("Pinned cost report", { digest: pinned.digest.slice(0, 16) });
+  },
+});
+```
+
+</details>
+
+## cost.fromPricedDelta
+
+Turn the change order lines cost.priceDelta priced into a digest-pinned PinnedCostReport (kind approved_budget or detail_estimate, as you say) for cost.checkReport and cost.reconcile. Each row keeps its quantity in the rate's unit, the unit and the unit rate, so the arithmetic check sees quantity × rate; a credit (negative change) is marked deduction: true. Lines with no amount (noRate, unchanged, existing) are left out of the report and named in notPriced with the reason, never priced at $0, so a reconciliation shows them as missing. lineMap keys a priced line's label to { category, line } so it lines up with a contractor's quote; on a detail_estimate, lines mapped to the same key keep it and add up. Any other repeated line is numbered apart (#2, #3), past any line the change order already uses. Prices stay in the script; nothing is stored in the model.
+
+```ts
+fromPricedDelta(priced: PricedDelta, input: PricedDeltaReportInput): PricedDeltaReport
+```
+
+Topics: cost, change order, quote, priceDelta, quantity delta, reconcile, checkReport, arithmetic, deduction, credit, 5d, G-906
+
+Search phrases: check a change order quote, reconcile a change order with our own pricing, change order arithmetic
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Check a contractor's priced change order quote against the owner's own pricing of the same change order lines.
+// The owner prices the shared quantity lines with cost.priceDelta, turns them into a report with cost.fromPricedDelta,
+// and reconciles it with the quote with checkReport on. Synthetic books and quote; nothing is stored in the model.
+// npm run example -- change-order-quote-check
+import { cost, defineScript, type CostReport, type CostSourceDef } from "@permitzip/bim-script";
+
+const usd = (minor: number) => ({ minor, currency: "USD" });
+const code = (c: string) => ({ group: `code:firm:csi_2018:${c}`, classification: { system: "firm:csi_2018", code: c } });
+
+// The change order's shared lines: quantities only. The last one takes cable tray off, so it is a credit.
+const deltas = [
+  { ...code("26 25 00"), measure: "qto.length", unit: "ft", delta: 184, label: "+184 ft of 26 25 00 (2N overhead busway)" },
+  { ...code("23 64 26"), measure: "qto.count", unit: "ea", delta: 2, label: "+2 ea of 23 64 26 (300 kW CRAH units)" },
+  { ...code("23 21 13"), measure: "qto.length", unit: "ft", delta: 140, label: "+140 ft of 23 21 13 (CHW header piping)" },
+  { ...code("26 05 36"), measure: "qto.length", unit: "ft", delta: -60, label: "-60 ft of 26 05 36 (cable tray taken off)" },
+];
+
+// The owner's own synthetic book. It has no rate for the CHW piping.
+const ownerBook: CostSourceDef = {
+  id: "owner-estimate", party: { kind: "owner", id: "owner-1", label: "Campus Owner" }, basis: "estimate", currency: "USD",
+  effectiveDate: "2026-12-01", visibility: { kind: "party_only" },
+  rates: () => ([["26 25 00", "qto.length", "ft", 40_500], ["23 64 26", "qto.count", "ea", 6_650_000], ["26 05 36", "qto.length", "ft", 9_000]] as const)
+    .map(([c, measure, per, minor]) => ({ classification: { system: "firm:csi_2018", code: c }, measure, per, unitRate: usd(minor),
+      provenance: { ownedBy: { party: "owner-1" }, source: "owner-estimate", date: "2026-12-01" } })),
+};
+
+const scope = { projectId: "sample-campus", scopeId: "pco-001", basis: "direct-costs-before-tax", currency: "USD" };
+// The contractor's quote for the same change order, as structured lines.
+const quote: CostReport = { id: "pco-001-quote", revision: "A", kind: "detail_estimate", scope, lines: [
+  // Two digits transposed: 184 ft at $405.00 is $74,520.00, not $75,420.00.
+  { category: "26 Electrical", line: "busway", sourceLine: "Quote!A4:F4", quantity: 184, unit: "ft", unitRate: usd(40_500), amount: usd(7_542_000) },
+  { category: "23 HVAC", line: "crah-units", sourceLine: "Quote!A5:F5", quantity: 2, unit: "ea", unitRate: usd(6_650_000), amount: usd(13_300_000) },
+  { category: "23 HVAC", line: "chw-piping", sourceLine: "Quote!A6:F6", quantity: 140, unit: "ft", unitRate: usd(19_200), amount: usd(2_688_000) },
+  // A credit nobody marked as a deduction.
+  { category: "26 Electrical", line: "cable-tray-credit", sourceLine: "Quote!A7:F7", quantity: -60, unit: "ft", unitRate: usd(9_000), amount: usd(-540_000) },
+] };
+// Pinned from the retained copy of the quote, not from this run.
+const quoteDigest = "sha256:38cc930f037fa2701579e3a4d0c4ee9ae2789cc9f3ce510b48d79b5c8b96aaf1";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const priced = cost.priceDelta(ctx, deltas, ownerBook.id, "owner-1", { sources: [ownerBook] });
+    // Key the owner's lines as the quote's, so the two line up.
+    const owner = cost.fromPricedDelta(priced, { id: "pco-001-owner", revision: "1", kind: "approved_budget", scope, lineMap: {
+      [deltas[0]!.label]: { category: "26 Electrical", line: "busway" },
+      [deltas[1]!.label]: { category: "23 HVAC", line: "crah-units" },
+      [deltas[2]!.label]: { category: "23 HVAC", line: "chw-piping" },
+      [deltas[3]!.label]: { category: "26 Electrical", line: "cable-tray-credit" },
+    } });
+    const result = cost.reconcile(owner, { report: quote, digest: quoteDigest }, { roundingTolerance: usd(100), checkReport: true });
+    // With checkReport the result carries each report's arithmetic in reportChecks.
+    if (!("reportChecks" in result)) throw new Error("Pass checkReport to cost.reconcile to check the quote's arithmetic.");
+    const findings = result.reportChecks.estimate.findings;
+    ctx.report("Change order quote, checked", {
+      // Each line's standing beside the quote's own arithmetic on its rows.
+      lines: result.lines.map((line) => {
+        const rows = line.estimate?.rows.map((row) => row.sourceLine) ?? [];
+        return { line: `${line.category} / ${line.line}`, status: line.status, findings: findings.filter((f) => rows.includes(f.sourceLine)).map((f) => f.kind) };
+      }),
+      // The owner's pricing adds up and its credit is a marked deduction; a line its book can't price is named, never $0.
+      ownerArithmetic: result.reportChecks.budget.status,
+      ownerNotPriced: owner.notPriced.map((l) => `${l.label} (${l.reason})`),
+      quoteArithmetic: result.reportChecks.estimate.counts,
+    });
   },
 });
 ```
@@ -789,7 +943,7 @@ export default defineScript({
 
 ## cost.price
 
-Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns). Rates can target either `classification` codes OR native model selectors (`classId`, `groupKey`, `typeId`) with optional specificity filters (`sizeGroup`, `systemId`, `systemKind`, `stageId`, `typeId`). Reports `breakdownGaps` whenever a priced rate's breakdown does not sum to its `unitRate` within one minor unit (pricing still uses `unitRate`), and reports `coverage.status: "unpriced"` when measured takeoff groups exist but none match the book. Measured objects with no code in a system the book rates are named in `unpriced` (rooms and spaces are left out when the book has only code rates). Prices work, not what is already there: every phase after Existing at normal rates, and demolished elements at rates marked `work: "demolition"` (named in `noRate` when the book has none, never $0). Existing elements that stay are listed in `existing`, and `phaseId` prices one phase alone. Nothing is ever written to the model.
+Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns). Rates can target either `classification` codes OR native model selectors (`classId`, `groupKey`, `typeId`) with optional specificity filters (`sizeGroup`, `systemId`, `systemKind`, `stageId`, `typeId`). Reports `breakdownGaps` whenever a priced rate's breakdown does not sum to its `unitRate` within one minor unit (pricing still uses `unitRate`), and reports `coverage.status: "unpriced"` when measured takeoff groups exist but none match the book. Measured objects with no code in a system the book rates are named in `unpriced` (rooms and spaces are left out when the book has only code rates). An object with a cost code, or with a class the book rates, that the takeoff has no quantity for (a pipe fitting, or one whose measuring failed) is named in `unpriced` with `unmeasured` and its `elementIds`, so coverage is never complete without it. Prices work, not what is already there: every phase after Existing at normal rates, and demolished elements at rates marked `work: "demolition"` (named in `noRate` when the book has none, never $0). Existing elements that stay are listed in `existing`, and `phaseId` prices one phase alone. Nothing is ever written to the model.
 
 ```ts
 price(ctx: ScriptContext, sourceId: string, reader: ReaderParty, options?: PriceTakeoffOptions): PricedTakeoff
@@ -817,7 +971,7 @@ export default defineScript({
       visibility: { kind: "party_only" as const },
       rates: () => [
         {
-          classification: { system: "firm:csi_2018", code: "26 25 00", label: "Busway" },
+          classification: { system: "firm:csi_2018", code: "26 25 00" },
           unitRate: { minor: 28500, currency: "USD" },
           breakdown: { material: { minor: 18500, currency: "USD" }, labor: { hoursPerUnit: 0.45, ratePerHour: { minor: 11500, currency: "USD" }, crew: "Elec-2" } },
           measure: "qto.length",
@@ -836,13 +990,13 @@ export default defineScript({
 
 ## cost.priceDelta
 
-Price a change order's quantity lines (`+184 ft of 26 25 00`) with one party's private CostSourceDef, in memory. A line the book has no general rate for is listed in noRate, never priced at $0; coverage.status says complete, partial or unpriced. Lines that carry alsoMeasured (every measure, with explain) and are rated only by a measure that didn't change are listed in unchanged. Mark a line work: "demolition" for something to take out: it takes the book's rates marked work: "demolition", or is named in noRate, and never the new-work rate. A line marked work: "existing" (there before the job, and stays) is listed in existing with no price. The change order itself carries quantities only. Supply classification separately from size; without it, only the full group and measure can match.
+Price a change order's quantity lines (`+184 ft of 26 25 00`) with one party's private CostSourceDef, in memory. A line the book has no general rate for is listed in noRate, never priced at $0; coverage.status says complete, partial or unpriced. Lines that carry alsoMeasured (every measure, with explain) and are rated only by a measure that didn't change are listed in unchanged. A rate limited to a type, stage, system or size prices a line that carries `parts` (the lines of cost.quantityChange and cost.versionDelta do): the share of its change in each, matched as cost.price matches it. A line without parts can't say, so it stays in noRate. Mark a line work: "demolition" for something to take out: it takes the book's rates marked work: "demolition", or is named in noRate, and never the new-work rate. A line marked work: "existing" (there before the job, and stays) is listed in existing with no price. The change order itself carries quantities only. Supply classification separately from size; without it, only the full group and measure can match. To check a contractor's quote for the same lines, pass the result to cost.fromPricedDelta and cost.reconcile with checkReport.
 
 ```ts
 priceDelta(ctx: ScriptContext, deltas: readonly QuantityDelta[], sourceId: string, reader: ReaderParty, options?: PriceTakeoffOptions): PricedDelta
 ```
 
-Topics: cost, change order, delta, quantity delta, price book, no price, 5d, classification, size, demolition, demolition rate, renovation
+Topics: cost, change order, delta, quantity delta, price book, no price, 5d, classification, size, typeId, systemKind, stageId, demolition, demolition rate, renovation
 
 <details><summary>Example script</summary>
 
@@ -864,7 +1018,7 @@ export default defineScript({
       visibility: { kind: "party_only" as const },
       rates: () => [
         {
-          classification: { system: "firm:csi_2018", code: "26 25 00", label: "Busway" },
+          classification: { system: "firm:csi_2018", code: "26 25 00" },
           unitRate: { minor: 28500, currency: "USD" },
           breakdown: { material: { minor: 18500, currency: "USD" }, labor: { hoursPerUnit: 0.45, ratePerHour: { minor: 11500, currency: "USD" }, crew: "Elec-2" } },
           measure: "qto.length",
@@ -984,6 +1138,76 @@ export default defineScript({
 
 </details>
 
+## cost.catalogMatch
+
+Match the materials in the model's walls, slabs and roofs, and any other component ids you give (such as a paint recipe's products), to records of product catalogs you supply. Each catalog has an id, a revision, its source and records; each record has its product number and fits, the ids it can be. A person picks: give picks with the component, catalog, record and the revision it was picked from. Status: chosen, revision_changed (the catalog has moved on since), doesnt_fit (the record doesn't list that component), not_found (that catalog or record wasn't given), to_choose (nothing picked; candidates lists what fits, even when it is only one) or missing (nothing fits). record.citation has the catalog's id, revision, digest and record number, in the form cost.reviewProcurement takes as a source. Nothing is downloaded, priced or checked with a supplier. For whole boards and boxes use cost.layerPackages. For a live sheet: documents.placeCalcBlock(ctx, sheet, "architecture.catalog_match", at, { subjectId: wallId, options: { catalog: "list | 2026-A | from the supplier", records: "GB-16 | Board 16 mm | architecture.gypsum_partition", picks: "architecture.gypsum_partition = GB-16", pickedFrom: "2026-A" } }). Set reads: { all: true }. Edits nothing.
+
+```ts
+catalogMatch(ctx: ScriptContext, spec: CatalogMatchSpec): CatalogComponentReport
+```
+
+Topics: product catalog, material catalog, map materials to products, product number, SKU, manufacturer product, which product, catalog revision, submittal product, missing product, ambiguous product, A-1152
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- catalog-match
+ * Matches a sample wall's materials to a product list. The list and its numbers are made up. Use the one your supplier gave you.
+ */
+import { building, cost, defineScript, documents, rendering, units, type CatalogPick, type ProductCatalog } from "@permitzip/bim-script";
+
+const BOARD = "architecture.gypsum_partition";
+const WOOL = "project.sample_catalog_wool";
+const LIST: ProductCatalog = {
+  id: "sample-list", revision: "2026-A", source: "a made-up list for this example",
+  records: [
+    { id: "GB-16", name: "Sample board 16 mm", fits: [BOARD] },
+    { id: "GB-16X", name: "Sample board 16 mm, dense", fits: [BOARD] },
+  ],
+};
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { sheet: { type: "text", label: "Number of the new sheet", default: "A-1153", maxLength: 20 } },
+  run(ctx, params) {
+    const { mm, m } = units;
+    ctx.note({ publicNote: "Build a sample wall and match its materials to a made-up product list." });
+    rendering.defineMaterial(ctx, { id: WOOL, name: "Sample catalog wool", category: "insulation", color: "#d8cfae" });
+    rendering.defineLayerSet(ctx, {
+      id: "project.sample_catalog_wall", name: "Sample catalog wall",
+      layers: [{ material: BOARD, thickness: mm(16), function: "finish" }, { material: WOOL, thickness: mm(100), function: "insulation" }, { material: BOARD, thickness: mm(16), function: "finish" }],
+    });
+    const level = building.level(ctx, { name: "Catalog sample level", elevation: m(130) });
+    const wall = building.wall(ctx, { level, from: { x: m(0), y: m(0) }, to: { x: m(5), y: m(0) }, thickness: mm(132), height: m(3), values: { "material.layer_set": "project.sample_catalog_wall" } });
+
+    const tell = (title: string, catalog: ProductCatalog, picks: readonly CatalogPick[]) => {
+      const read = cost.catalogMatch(ctx, { elementIds: [wall], catalogs: [catalog], picks });
+      ctx.report(title, read.matches.map((x) => ({ material: x.name, areaM2: x.areaM2, status: x.status, record: x.record?.citation.sourceLine ?? null, candidates: x.candidates.map((c) => c.record) })));
+    };
+    tell("Nothing picked", LIST, []);
+    const pick: CatalogPick = { component: BOARD, catalog: LIST.id, record: "GB-16", revision: LIST.revision };
+    tell("Board picked", LIST, [pick]);
+    // The supplier sends a new list. The old pick is kept, and marked for another look.
+    tell("Against a newer list", { ...LIST, revision: "2026-B" }, [pick]);
+
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "PRODUCTS FROM A CATALOG" });
+    documents.placeCalcBlock(ctx, sheet, "architecture.catalog_match", { x: mm(20), y: mm(20) }, {
+      subjectId: wall, title: "SAMPLE WALL: PRODUCTS",
+      options: {
+        catalog: [LIST.id, LIST.revision, LIST.source].join(" | "), records: LIST.records.map((r) => [r.id, r.name, r.fits.join(", ")].join(" | ")).join("; "),
+        picks: `${BOARD} = GB-16`, pickedFrom: LIST.revision,
+      },
+    });
+    ctx.label("Match a wall to a product list");
+  },
+});
+```
+
+</details>
+
 ## cost.layerPackages
 
 Count the whole boards, boxes or rolls the material layers of walls, slabs and roofs take: gypsum board, sheathing, insulation board, or floor tile where the tile is a layer of the slab. For each product give materialId, covers (an area, or width and length) and waste; add thickness when one material comes in two. The area is cost.layerTakeoff's, net of openings, and each layer counts, so board on both faces is two. Each product is rounded up once for the lot. Nothing is assumed: layers no product covers are in unordered, products nothing uses in unused, elements with no layers in notMeasured. It counts by area. It doesn't lay out sheets, so leave enough waste for narrow or tall walls. To print it on a sheet and have it follow the walls, place the live block: documents.placeCalcBlock(ctx, sheet, "architecture.layer_packages", at, { subjectId: wallId, options: { products: "architecture.gypsum_partition, 2.973, 10" } }), with products as material, m2 each, waste % and an optional thickness in mm, semicolons between them, and more elements in elementIds with commas between. No prices. Set reads: { all: true }. Edits nothing.
@@ -1052,6 +1276,122 @@ export default defineScript({
     building.resizeOpening(ctx, door, { width: mm(2400) });
     tell("With a 2400 mm door");
     ctx.label("Boards for a sample room");
+  },
+});
+```
+
+</details>
+
+## cost.finishAssembly
+
+Works out a finish recipe with several materials on the walls, floors and ceilings you name: board, sheathing, membrane, cladding, tile, mortar, bead, sealant. Each line names its driver: face (net of openings), layer (the element's own layers of a material), opening_edges (head, jambs, sill), outline or each. Give covers for one package, waste and a source; give the recipe a revision. Installed quantity, waste and whole packages come back apart, with the elements behind them. One component used in several recipes is bought together and rounded up once; the same component taken twice from one element is refused. With no covers, packages is null. What can't be measured is in notMeasured. Every rate is yours: no product data or prices. It doesn't lay out joints, laps or patterns; for a tile pattern use cost.tileLayout. Changes nothing. Needs reads: { all: true }.
+
+```ts
+finishAssembly(ctx: ScriptContext, spec: FinishAssemblySpec): FinishAssemblyTakeoff
+```
+
+Topics: finish recipe, finish assembly, material takeoff, thinset, mortar, grout, membrane, corner bead, cladding, drywall accessories, coverage rate, waste, tile setting materials, A-1176
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- finish-assembly
+ * Works out a wall finish and a tiled floor from two recipes, then adds a window and changes a recipe.
+ * Every coverage, waste and package here is made up. Use your product's data sheet and name it as the source.
+ */
+import { building, cost, defineScript, units, type FinishAssemblyLine } from "@permitzip/bim-script";
+
+const { m, mm } = units;
+const percent = (v: number) => units.of("ratio", v, "%");
+const squareMetres = (v: number) => units.of("area", v, "m2");
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Work out a sample wall finish and tiled floor from two recipes with made-up coverage." });
+    const level = building.level(ctx, { name: "Finish recipe level", elevation: m(200) });
+    const at = (x: number, y: number) => ({ x: m(x), y: m(y) });
+    const wall = building.wall(ctx, { level, from: at(0, 0), to: at(5, 0), thickness: mm(120), height: m(3) });
+    building.door(ctx, { wall, along: m(1), width: m(1), height: m(2) });
+    const floor = building.floor(ctx, { level, points: [at(0, 0), at(5, 0), at(5, 4), at(0, 4)], thickness: mm(150) });
+
+    const source = "Made up for this example";
+    const wallLines: FinishAssemblyLine[] = [
+      { component: "board", name: "Wall board", driver: { kind: "face", faces: 2 }, covers: squareMetres(3), package: "sheet", waste: percent(10), source },
+      { component: "bead", name: "Corner bead at openings", driver: { kind: "opening_edges", edges: ["head", "jambs", "sill"] }, times: 2, covers: m(2.5), package: "length", waste: percent(5), source },
+      // Nobody has said what a pail covers, so no count is given.
+      { component: "primer", name: "Primer", driver: { kind: "face", faces: 2 }, waste: percent(0), source },
+    ];
+    const tell = (title: string, revision: string, lines: readonly FinishAssemblyLine[]) => {
+      const got = cost.finishAssembly(ctx, { recipes: [
+        { id: "wall-finish", revision, lines, elementIds: [wall] },
+        { id: "tiled-floor", revision: "A", elementIds: [floor], lines: [
+          { component: "tile", name: "Floor tile", driver: { kind: "face" }, covers: squareMetres(1.2), package: "box", waste: percent(10), source },
+          { component: "mortar", name: "Thin-set mortar", driver: { kind: "face" }, covers: squareMetres(6), package: "bag", waste: percent(5), source },
+          { component: "edge-joint", name: "Joint at the edges", driver: { kind: "outline" }, covers: m(9), package: "tube", waste: percent(5), source },
+        ] },
+      ] });
+      ctx.report(title, got.purchases.map((p) => `${p.name} (${p.recipes.map((r) => `${r.id} ${r.revision}`).join(", ")}): ${p.installed.toFixed(2)} ${p.unit} installed, ${p.packages === null ? "no coverage stated" : `${p.packages} ${p.packageName}`}`));
+    };
+    tell("With one door", "A", wallLines);
+    building.window(ctx, { wall, along: m(3.5), width: m(1), height: m(1), sill: m(1) });
+    tell("With a window added", "A", wallLines);
+    tell("With a second coat of primer", "B", wallLines.map((l) => (l.component === "primer" ? { ...l, times: 2 } : l)));
+    ctx.label("Finish recipes worked out on a wall and a floor");
+  },
+});
+```
+
+</details>
+
+## cost.runInsulation
+
+How much insulation the duct and pipe runs carry, read from each run's own wrap or liner. One line per system, kind, material, R-value, liner surface, thickness and exact size, with lengthM (straight pieces between fitting faces), centrelineM (through the fittings) and the area of both faces in m² for the straight pieces: onMetalM2 against the duct or pipe, and exposedM2 on the other side. Use runSize for exact dimensions when two sizes share the same printed label. A pipe is taken at its outside diameter. Give waste for a second set of figures; none is assumed. bare lists duct and pipe with no insulation, without saying it needs any. Insulated fittings are in fittingsNotMeasured by type: their insulation isn't in the lines. Runs being taken out and runs with unreadable sizes or lengths are in notMeasured. No prices, laps, tape, jackets or stretch-out. Needs reads: { all: true }.
+
+```ts
+runInsulation(ctx: ScriptContext, spec?: RunInsulationSpec): RunInsulationTakeoff
+```
+
+Topics: duct insulation takeoff, duct wrap area, duct liner area, pipe insulation length, insulation quantity, bare duct, waste, takeoff, bill of materials, M-410
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- run-insulation
+ * Measures the insulation on a lined trunk and a wrapped round duct, with a waste you choose, and lists the bare branch.
+ * The 10% waste is an example. No price, lap, tape or jacket is included.
+ */
+import { building, cost, defineScript, units } from "@permitzip/bim-script";
+
+type Size = { shape: "rect"; width: number; height: number } | { shape: "round"; diameter: number };
+type Insulation = { kind: "liner" | "wrap"; thicknessMm: number; material: string };
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const { mm } = units;
+    ctx.note({ publicNote: "Route sample ducts and report the insulation they carry." });
+    const levelId = building.level(ctx, { name: "Insulation study", elevation: mm(0) });
+    const system = { id: "insulation-study-supply", name: "Study supply", kind: "supply_air" };
+    const duct = (idPrefix: string, points: readonly { readonly x: number; readonly y: number }[], size: Size, insulation: Insulation | null) =>
+      ctx.edit({ type: "route_run", idPrefix, levelId, domain: "duct", size, elevationMm: 3000, insulation, system, points: [...points] });
+    duct("trunk", [{ x: 0, y: 0 }, { x: 10_000, y: 0 }], { shape: "rect", width: 600, height: 300 }, { kind: "liner", thicknessMm: 25, material: "fiberglass liner" });
+    // An elbow in the middle: its insulation is listed, not measured.
+    duct("round", [{ x: 0, y: 3000 }, { x: 5000, y: 3000 }, { x: 5000, y: 5000 }], { shape: "round", diameter: 250 }, { kind: "wrap", thicknessMm: 50, material: "fiberglass blanket" });
+    duct("branch", [{ x: 0, y: 6000 }, { x: 4000, y: 6000 }], { shape: "rect", width: 250, height: 200 }, null);
+
+    const take = cost.runInsulation(ctx, { waste: units.of("ratio", 10, "%") });
+    ctx.report("Insulation", take.lines.map(({ kind, material, thicknessMm, size, lengthM, centrelineM, onMetalM2, exposedM2, withWaste }) => ({ kind, material, thicknessMm, size, lengthM, centrelineM, onMetalM2, exposedM2, orderM2: withWaste?.onMetalM2 ?? null })));
+    ctx.report("Left out", { bare: take.bare.map((b) => ({ system: b.system, lengthM: b.lengthM })), fittings: take.fittingsNotMeasured.map((f) => ({ type: f.fittingType, count: f.count })) });
+    ctx.label("Measure duct insulation");
   },
 });
 ```
@@ -2237,13 +2577,13 @@ export default defineScript({
 
 ## cost.reconcile
 
-Compare exact approved budget and detailed estimate snapshots with the same scope and currency. Report missing lines, explicit rounding tolerance, material differences and exact source rows (plus optional verified document evidence anchors). No edits or rates.
+Compare exact approved budget and detailed estimate snapshots with the same scope and currency. Report missing lines, explicit rounding tolerance, material differences and exact source rows (plus optional verified document evidence anchors). With checkReport: true (or { budgetSubtotals, estimateSubtotals }), also check each report's own arithmetic as cost.checkReport does, with the same tolerance, and return it in reportChecks beside the standings; the standings are the same either way. No edits or rates.
 
 ```ts
-reconcile(budget: PinnedCostReport, estimate: PinnedCostReport, options: { readonly roundingTolerance: MoneyAmount }): CostReconciliation
+reconcile(budget: PinnedCostReport, estimate: PinnedCostReport, options: CostReconcileOptions): CostReconciliation | CheckedCostReconciliation
 ```
 
-Topics: budget, estimate, cost reconciliation, rollup, rounding, pin
+Topics: budget, estimate, cost reconciliation, rollup, rounding, pin, check estimate, arithmetic, checkReport, printed subtotal
 
 <details><summary>Example script</summary>
 
@@ -2283,9 +2623,94 @@ export default defineScript({
 
 </details>
 
+## cost.sourceFromTable
+
+A private price list from a pasted table of unit rates: CSV or tab-separated text with a header row, pasted into the script (scripts read no files, and a text parameter holds at most 400 characters), and columns naming the table's code, measure (qto.length, qto.area, qto.count, ...), per (unit), rate and optional description and currency columns. target says what the code column holds: { system } for classification codes, or { selector } for classId, groupKey, typeId, sizeGroup or systemKind. Every unit must be a bim-units code that fits the measure, or one of your own unitSpellings ({ LF: "ft", SF: "ft2" }); nothing else is guessed. A blank or non-numeric rate, an unknown or wrong-kind unit, a row in another currency, or one code and measure with two different rates is listed in report.rejected by row number and why, and left out (never priced at $0). Rates are read to whole minor units, half away from zero (report.rounded counts them). report.digest pins the table (sha384); pass it back as digest to refuse a changed table. Nothing is stored in the model: price with cost.price(ctx, source.id, reader, { sources: [source] }), whose noRate lists the codes the table has no row for.
+
+```ts
+sourceFromTable(ctx: ScriptContext, text: string, spec: CostRateTableSpec): CostRateTableImport
+```
+
+Topics: cost, unit rates, rate table, price list, price book, CSV, tab-separated, spreadsheet, import, unit spellings, LF, SF, estimate, G-953
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Price the model with unit rates pasted from a spreadsheet, without retyping them as code.
+ *
+ * `cost.sourceFromTable` reads CSV or tab-separated text with a header row into a private price list. Every unit is
+ * checked against the measure it prices, a spelling like "LF" is read only through your own `unitSpellings`, and
+ * every row it can't use is listed with its row number and why. The table is pinned by its digest; nothing is
+ * written to the model. Then `cost.price` prices as with any other book. Showcase sheet G-953 shows the same table.
+ *
+ * Run: npm run example -- rate-table-pricing
+ */
+import { cost, defineScript } from "@permitzip/bim-script";
+
+// A short, invented rate table (fictional rates, not from any published rate book). Two rows are wrong on purpose:
+// "SY" isn't a spelling the import knows, and 27 11 16 has no rate.
+const TABLE = [
+  "Code,Item,Measure,Unit,Rate",
+  "03 30 00,Cast-in-place concrete,qto.volume,CY,685.00",
+  "05 12 00,Structural steel framing,qto.length,LF,145.00",
+  "22 30 00,Domestic water heaters,qto.count,EA,9250",
+  "23 74 00,Packaged rooftop units,qto.count,EA,24250",
+  "26 24 00,Switchboards,qto.count,EA,85000",
+  "26 25 00,Enclosed bus assemblies,qto.length,LF,420.005",
+  "27 11 16,Cabinets and racks,qto.count,EA,",
+  "26 05 19,Building wire,qto.length,SY,2.10",
+].join("\n");
+
+const READER = "gc-1";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    // The table is text in the script: paste yours over TABLE. (A text parameter holds at most 400 characters.)
+    const imported = cost.sourceFromTable(ctx, TABLE, {
+      id: "gc-unit-rates",
+      party: { kind: "gc", id: READER, label: "Example GC" },
+      basis: "estimate",
+      currency: "USD",
+      effectiveDate: "2027-03-01",
+      visibility: { kind: "party_only" },
+      columns: { code: "Code", description: "Item", measure: "Measure", per: "Unit", rate: "Rate" },
+      target: { system: "firm:csi_2018" },
+      // Your own spellings, shown back in report.spellings. Anything else must already be a bim-units code.
+      unitSpellings: { LF: "ft", CY: "yd3", EA: "ea" },
+    });
+    ctx.report("Rate table import", {
+      rows: imported.report.rows,
+      accepted: imported.report.accepted,
+      rounded: imported.report.rounded,
+      // Keep this beside the table: pass it back as `digest` to refuse a changed table on a later run.
+      digest: imported.report.digest,
+      rejected: imported.report.rejected.map((r) => `row ${r.row} (${r.code}): ${r.why}`),
+      spellings: imported.report.spellings.map((s) => `${s.from} → ${s.to}`),
+    });
+
+    // Price with the imported table, as with any other book. Lines the table has no rate for are named, never $0.
+    const priced = cost.price(ctx, imported.source.id, READER, { sources: [imported.source] });
+    ctx.report("Priced with the table", {
+      coverage: priced.coverage.status,
+      priced: [...new Set(priced.lines.map((l) => `${l.code} ${l.measure}`))].sort(),
+      // The table's codes are CSI MasterFormat ones: these are the CSI codes the model measures with no row in the table.
+      noRate: [...new Set(priced.noRate.filter((l) => l.system === "firm:csi_2018").map((l) => l.code))].sort(),
+      total: priced.total,
+    });
+  },
+});
+```
+
+</details>
+
 ## cost.checkReport
 
-Check a supplied budget or estimate's own arithmetic before it is pinned. Lines may carry optional quantity, unit (a bim-units code) and unitRate, and deduction: true. Findings cite each source row: amount_mismatch (quantity × rate against the amount, beyond the tolerance), unit_missing, negative_not_deduction, possible_subtotal (a warning naming the rows it equals) and subtotal_mismatch (printed subtotals passed apart from the lines). Never changes, approves or fixes the report; cost.reconcile is unchanged.
+Check a supplied budget or estimate's own arithmetic before it is pinned. Lines may carry optional quantity, unit (a bim-units code) and unitRate, and deduction: true. Findings cite each source row: amount_mismatch (quantity × rate against the amount, beyond the tolerance), unit_missing, negative_not_deduction, possible_subtotal (a warning naming the rows it equals) and subtotal_mismatch (printed subtotals passed apart from the lines). Never changes, approves or fixes the report. To carry the same findings in a reconciliation, pass checkReport to cost.reconcile. For change order lines cost.priceDelta priced, use cost.fromPricedDelta first.
 
 ```ts
 checkReport(report: CostReport, options: { readonly roundingTolerance: MoneyAmount; readonly subtotals?: readonly PrintedCostSubtotal[] }): CostReportCheck

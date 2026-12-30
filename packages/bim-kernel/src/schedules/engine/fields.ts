@@ -1,8 +1,10 @@
+import { drawingCaps } from "../../annotation/drawing-caps";
 import { editDistance } from "../../edit-distance";
 import { parameterUnit, PARAM_UNIT_BINDINGS, toSI, type Kind, type UnitCode } from "@permitzip/bim-units";
 import { PARAM_NAME } from "../../part-dim";
 import { paramUnitBinding, paramValue, type ParamDef } from "../../parts";
 import type { FieldDef, FieldReadContext, FieldValue, Registry, RelationshipDef } from "../../registry/types";
+import { elementKindTable } from "../../registry/element-kind-point";
 import { elementsOfKind, elementValues } from "../../store";
 import type { BimElement, ModelState, ParamValue } from "../../types";
 import { storedOrTypeValue, valuesTypeOf } from "../../fields/pack-parameters";
@@ -186,6 +188,26 @@ const LEGACY_QUANTITIES: Readonly<Record<string, { readonly kind: Kind; readonly
   count: { kind: "count", unit: "ea", label: "COUNT" },
 };
 
+/**
+ * A built-in column can use a pack field's total rule when it names that
+ * class's authored value. Never infer one from the units alone: a total
+ * carried along a run can recur on every segment. A declared part parameter
+ * of the same name still wins, just as it does when reading the rows.
+ */
+export function storedScheduleQuantityField(registry: Registry, elements: Elements, classes: readonly string[], path: string): FieldDef | undefined {
+  const [id] = classes;
+  if (!id || classes.length !== 1 || !Object.hasOwn(LEGACY_QUANTITIES, path)) return undefined;
+  const kinds = registry.getClass(id)?.recognize?.elementKinds ?? [];
+  const [kind] = kinds;
+  if (!kind || kinds.length !== 1) return undefined;
+  const value = elementKindTable().valueOf(kind, path);
+  if (!value?.authored || value.stored !== path) return undefined;
+  const field = registry.field(id, value.key);
+  if (!field || field.valueType !== "quantity" || field.kind !== LEGACY_QUANTITIES[path]?.kind) return undefined;
+  const type = new FieldReaders(registry, () => elements).parameter(classes, path)?.type;
+  return type?.kind === field.kind && type?.writer === null ? field : undefined;
+}
+
 function paramUnitSignature(def: ParamDef): string | null {
   if (def.kind === "length") return "length:mm";
   if (def.kind === "angle") return "angle:deg";
@@ -229,7 +251,7 @@ function paramType(def: ParamDef, scope: "instance" | "type"): FieldType {
 }
 
 function paramTypeOf(def: ParamDef, scope: "instance" | "type"): FieldType {
-  const label = (def.label || def.name).toUpperCase();
+  const label = drawingCaps(def.label || def.name);
   const writer: ColumnWriter = { scope };
   if (def.formula) return { valueType: def.kind === "text" || def.kind === "choice" ? "text" : def.kind === "boolean" ? "boolean" : "text", label, writer: null, lockedReason: `Calculated by the part: ${def.formula}` };
   if (def.kind === "length") return { valueType: "quantity", kind: "length", unit: "mm", label, writer };
@@ -305,14 +327,14 @@ function paramReaderFor(name: string, type: FieldType): PathReader {
 function paramPathReader(name: string, elements: Elements, categories?: ReadonlySet<string>, fallbackAll = true): PathReader | null {
   const param = paramDefs(elements, categories).get(name) ?? (fallbackAll && categories && categories.size > 0 ? paramDefs(elements).get(name) : undefined);
   if (!param) return null;
-  const type: FieldType = param.conflicting ? { valueType: "text", label: (param.def.label || name).toUpperCase(), writer: null, lockedReason: "Part types disagree on this parameter's unit" } : paramType(param.def, param.scope);
+  const type: FieldType = param.conflicting ? { valueType: "text", label: drawingCaps(param.def.label || name), writer: null, lockedReason: "Part types disagree on this parameter's unit" } : paramType(param.def, param.scope);
   return paramReaderFor(name, type);
 }
 
 function customTypeParamReader(name: string): PathReader {
   const type: FieldType = {
     valueType: "text",
-    label: name.replace(/_/g, " ").toUpperCase(),
+    label: drawingCaps(name.replace(/_/g, " ")),
     writer: { scope: "type" },
     target: { kind: "parameter", scope: "type", name },
   };
@@ -380,7 +402,7 @@ export function legacyReader(path: string, elements: Elements, categories?: Read
   if (isRelationshipField(path)) {
     if (path.includes(".") && !isResolvableFieldPath(path)) return null;
     const paramLabel = path.includes(".") ? undefined : paramDefs(elements, categories).get(path)?.def.label;
-    const type: FieldType = { valueType: "text", label: POWERED_FIELDS[path] ?? PANEL_FIELDS[path] ?? (paramLabel ? paramLabel.toUpperCase() : path.replace(/[._]/g, " ").toUpperCase()), writer: null, lockedReason: LOCKED_LIVE, sourceRef: path };
+    const type: FieldType = { valueType: "text", label: POWERED_FIELDS[path] ?? PANEL_FIELDS[path] ?? (paramLabel ? drawingCaps(paramLabel) : path.replace(/[._]/g, " ").toUpperCase()), writer: null, lockedReason: LOCKED_LIVE, sourceRef: path };
     const read = (el: BimElement, els: Elements, reads: string[]) => legacyRecordCell(el, els, path, [path], reads, type);
     return { type, steps: [], many: false, coarse: true, read, readAt: read };
   }
@@ -430,7 +452,7 @@ function storedLabel(key: string): string {
  * field to say so (`opening.cut_above_mm`). A test on the Showcase fails when
  * one is missing: declare the value as a field, or add its namespace here.
  */
-const RECORD_NAMESPACES: readonly string[] = [...RESERVED_PACK_NAMESPACES, ...FIRST_PARTY_PACK_IDS, "analytical", "development", "gravity", "handoff", "host", "opening", "site_safety", "space", "structural"];
+const RECORD_NAMESPACES: readonly string[] = [...RESERVED_PACK_NAMESPACES, ...FIRST_PARTY_PACK_IDS, "analytical", "boundary", "development", "gravity", "handoff", "host", "opening", "site_safety", "space", "structural"];
 
 const namespaceOf = (id: string): string | null => /^([^.:]+)[.:]/.exec(id)?.[1] ?? null;
 
@@ -565,7 +587,7 @@ export class FieldReaders {
     const field = this.registry.fieldsFor(classId).find((f) => f.writer.kind === "parameter" && f.writer.name === path && f.read !== undefined);
     if (!field) return null;
     const reader = registryReader(this.registry, classId, field.path, this.fieldReadContext());
-    return reader ? { ...reader, type: { ...reader.type, label: path.replace(/_/g, " ").toUpperCase() } } : null;
+    return reader ? { ...reader, type: { ...reader.type, label: drawingCaps(path.replace(/_/g, " ")) } } : null;
   }
 
   private partCategoriesForClasses(classes: readonly string[]): ReadonlySet<string> | undefined {
@@ -594,7 +616,7 @@ export class FieldReaders {
     if (!PARAM_NAME.test(name)) return null;
     const supportsParts = classes.length === 0 || classes.some((c) => this.partCategoriesOf(c) !== undefined);
     if (supportsParts) return customTypeParamReader(name);
-    const type: FieldType = { valueType: "text", label: name.replace(/_/g, " ").toUpperCase(), writer: null, lockedReason: `No part type has a parameter called ${name} yet; add it to the part type to fill this column.` };
+    const type: FieldType = { valueType: "text", label: drawingCaps(name.replace(/_/g, " ")), writer: null, lockedReason: `No part type has a parameter called ${name} yet; add it to the part type to fill this column.` };
     return paramReaderFor(name, type);
   }
 

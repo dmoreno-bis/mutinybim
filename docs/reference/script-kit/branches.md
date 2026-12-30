@@ -7,13 +7,14 @@ Hosted model branches: inspect the active branch and branch list, create an isol
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
 - [`branches.current`](#branchescurrent): Returns the current hosted branch metadata for this script run (`{ id, name, state, revision, baseRevision, parentId, proposal }`: compare `revision` with `proposal.checks.revision` to spot stale source checks. `parentId` is the branch it was started from, `null` when started from Main; `proposal` is a pending merge, without approval decisions, `null` when none, absent when the host can't tell), or `null` when running on Main.
-- [`branches.list`](#brancheslist): Returns visible branches on this model (`readonly SliceBranchInfo[]`): open, merged and closed, each with its `state`, `parentId` (the branch it was started from, `null` for Main), `baseRevision` on that parent and `proposal`: its pending merge (`{ id, state }`), `null` when none, absent when the host can't tell.
+- [`branches.list`](#brancheslist): Returns visible branches on this model (`readonly SliceBranchInfo[]`): open, merged and closed, each with its `state`, `mine` (started by you or your assistant, absent on older hosts), `parentId` (the branch it was started from, `null` for Main), `baseRevision` on that parent and `proposal`: its pending merge (`{ id, state }`), `null` when none, absent when the host can't tell.
 - [`branches.compareToBase`](#branchescomparetobase): What each design option changed against the saved base it was branched from (#2353).
 - [`branches.orderedVariants`](#branchesorderedvariants): Verify saved options in a tender order.
 - [`branches.questions`](#branchesquestions): Messages between agents on different branches: questions still open on the model's other branches and Main, and replies there to questions asked here.
 - [`branches.create`](#branchescreate): Requests creating a new hosted branch.
 - [`branches.checkout`](#branchescheckout): Requests switching this connection onto an existing open branch (by branch id or exact name), or `"main"` to return to Main.
 - [`branches.proposeMerge`](#branchesproposemerge): Request a merge proposal for the whole current hosted branch.
+- [`branches.approveMerge`](#branchesapprovemerge): Requests an approval-gated hosted branch merge into Main (or the branch's parent branch).
 - [`branches.rebaseFromMain`](#branchesrebasefrommain): Requests pulling/rebasing Main's latest changes into the current open hosted branch using field-level three-way merge.
 - [`branches.mergeInto`](#branchesmergeinto): Requests merging one hosted branch into another.
 - [`branches.setApprovals`](#branchessetapprovals): A model manager sets this rule on Main with human approval. `each_step` (default) asks for every step.
@@ -54,7 +55,7 @@ export default defineScript({
 
 ## branches.list
 
-Returns visible branches on this model (`readonly SliceBranchInfo[]`): open, merged and closed, each with its `state`, `parentId` (the branch it was started from, `null` for Main), `baseRevision` on that parent and `proposal`: its pending merge (`{ id, state }`), `null` when none, absent when the host can't tell. Where the host also supplies automated checks, read `proposal.checks` for counts, clash and validation findings, and Print Proof on changed sheets. Check `proposal.checks.sheets` for the sheet numbers proofed across all batches and `proposal.checks.complete` for partial checks. The target branch can require complete checks with no errors on the latest revision. An approved proposal can still be open. See Pull requests or Merges in the editor for decisions. To find a branch by name, ignore case and repeated spaces to list candidates. Verify the intended branch before using its id to make changes.
+Returns visible branches on this model (`readonly SliceBranchInfo[]`): open, merged and closed, each with its `state`, `mine` (started by you or your assistant, absent on older hosts), `parentId` (the branch it was started from, `null` for Main), `baseRevision` on that parent and `proposal`: its pending merge (`{ id, state }`), `null` when none, absent when the host can't tell. Where the host also supplies automated checks, read `proposal.checks` for counts, clash and validation findings, and Print Proof on changed sheets. Check `proposal.checks.sheets` for the sheet numbers proofed across all batches and `proposal.checks.complete` for partial checks. The target branch can require complete checks with no errors on the latest revision. An approved proposal can still be open. See Pull requests or Merges in the editor for decisions. To find a branch by name, ignore case and repeated spaces to list candidates. Verify the intended branch before using its id to make changes.
 
 ```ts
 list(ctx: ScriptContext): readonly SliceBranchInfo[]
@@ -62,7 +63,7 @@ list(ctx: ScriptContext): readonly SliceBranchInfo[]
 
 Topics: branch, branches, list branches, hosted branch, merge proposal, awaiting approval, merged, closed, proposal checks, pull request, ci
 
-Search phrases: find branch by name, branch name spacing, branch not found, merge proposed awaiting approval, pending merge proposal, did my branch merge, branch disappeared, lost branch, which branches wait for approval, branch proposal status, merge proposal checks, proof all changed sheets, review changed sheets, checks on changed sheets, print proof on a pull request, checks on a merge proposal, ci on a pull request, automated checks before review, what did the merge checks find, pull request checks
+Search phrases: my branches, show my open branches, branches I created, find branch by name, branch name spacing, branch not found, merge proposed awaiting approval, pending merge proposal, did my branch merge, branch disappeared, lost branch, which branches wait for approval, branch proposal status, merge proposal checks, proof all changed sheets, review changed sheets, checks on changed sheets, print proof on a pull request, checks on a merge proposal, ci on a pull request, automated checks before review, what did the merge checks find, pull request checks
 
 <details><summary>Example script</summary>
 
@@ -77,6 +78,7 @@ export default defineScript({
     const normalize = (name: string) => name.trim().toLowerCase().replace(/\s+/g, " ");
     const wanted = normalize("North wing");
     ctx.report("Hosted branches", {
+      mine: all.filter(b => b.mine).map(b => b.name),
       candidates: all.filter((b) => b.state === "open" && normalize(b.name) === wanted).map((b) => ({ id: b.id, name: b.name })),
       pendingMerge: all.filter((b) => b.proposal).map((b) => ({ name: b.name, id: b.proposal?.id, state: b.proposal?.state, checks: b.proposal?.checks?.words ?? "Not available" })),
       open: all.filter((b) => b.state === "open" && !b.proposal).map((b) => b.name),
@@ -253,6 +255,38 @@ export default defineScript({
   run(ctx) {
     branches.proposeMerge(ctx, { summary: "Ready for review" });
     ctx.label("Propose merge for review");
+  },
+});
+```
+
+</details>
+
+## branches.approveMerge
+
+Requests an approval-gated hosted branch merge into Main (or the branch's parent branch). Pass optional `branch` (branch id, composite `<model>~<branch id>`, or exact name; defaults to the current branch; never `"main"`), optional `proposalId` to pin an existing open proposal or pull request, and optional `note` recorded on the approval and merge history. Preview (`bim_run_script`) computes the live three-way merge comparison, automated checks, conflicts, and project approval/protection policy without mutating Main, the branch, or any review record; conflicts, missing changes, stale proposals, unauthorized/view-only actors, and unmet branch protection blockers are refused at preview with `nothing_changed: true`. Execution (`bim_apply_output`) ALWAYS asks a person for explicit approval (never bypassed by `branches.setApprovals({ approvals: "none" })` or `--approve auto`) and runs through the host's authorized merge handler, re-verifying actor identity, merge permissions, branch protection policy, clean conflict state, and exact pinned source/target revisions before recording the approving engineer's decision and landing the merge onto Main (or target parent) and marking the branch merged. Run in its own script without model edits.
+
+```ts
+approveMerge(ctx: ScriptContext, spec?: BranchApproveMergeSpec): void
+```
+
+Topics: approve merge, approval-gated merge, pull request, hosted branch, approval, land merge
+
+Search phrases: approveMerge, branches.approveMerge, approve merge, approve and merge branch, approve branch merge, execute branch merge, land branch into main, branch merge execution, approval-gated merge, approve pull request and merge, merge approved branch, complete branch merge
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    branches.approveMerge(ctx, {
+      branch: "Design Option B",
+      note: "Reviewed and approved for Main",
+    });
+    ctx.label("Approve and merge Design Option B into Main");
   },
 });
 ```

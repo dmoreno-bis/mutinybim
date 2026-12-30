@@ -1,9 +1,9 @@
 import type { AuthorRef, Command, LinkedSurfaceSource, ModelState, Registry, ScanCloud } from "@permitzip/bim-kernel";
 import type { PartTypeItem, ScriptItem } from "@permitzip/bim-library";
-import type { IssuedAgainRow, ScriptPullComment, ScriptPullRequest, LinkedPointSample, DiscoveryRequest, ScriptAnalysisRequest, ScriptExportRequest, ScriptRenderRequest, ScriptRunRequest, ScriptRunResult } from "@permitzip/bim-script";
+import type { ShowcaseRequest, IssuedAgainRow, ScriptPullComment, ScriptPullRequest, LinkedPointSample, DiscoveryRequest, ScriptAnalysisRequest, ScriptExportRequest, ScriptRenderRequest, ScriptRunRequest, ScriptRunResult } from "@permitzip/bim-script";
 import type { OfferedPartTypes } from "@permitzip/bim-script/offered-figures";
 import type { AgentEditResult, AgentSession } from "@permitzip/bim-sync";
-import type { ApprovalGate } from "./approvals";
+import type { ApprovalGate, ApprovalIo } from "./approvals";
 import type { BranchActions, BranchProposalPlan } from "./branches";
 import type { ApplyLedger } from "./scripts/apply-ledger";
 import type { ScriptPreviewStore } from "./scripts/previews";
@@ -49,7 +49,10 @@ export interface ScriptRenderedImage {
   readonly revision: number;
   readonly widthPx: number;
   readonly heightPx: number;
+  /** The resolution drawn at, after any limit. */
   readonly dpi: number;
+  /** What decided the size: the dpi asked for or the default, the `maxPx` ceiling, the `longEdgePx` target, or the dpi limit. */
+  readonly sizedBy?: "dpi" | "max_px" | "long_edge_px" | "dpi_limit";
   readonly regionMm: { readonly min: { readonly x: number; readonly y: number }; readonly max: { readonly x: number; readonly y: number } };
   /** Placed PDF pages shown as labeled frames inside this PNG crop. */
   readonly pdfPlaceholderCount?: number;
@@ -112,6 +115,7 @@ export type ScriptFileExporter = (
   context?: {
     readonly approvedWrite: boolean;
     readonly pinnedSheet?: PinnedSheetAccess;
+    readonly linkedSources?: readonly LinkedSurfaceSource[];
     /** Aborts when the caller stops waiting for a run's files. Never given for an approved export, which carries on. */
     readonly signal?: AbortSignal;
   },
@@ -269,6 +273,10 @@ export type ScriptAnalysisRunner = (args: {
 
 /** What the script tools need from a host. */
 export interface ScriptToolHost {
+  /** Hosted release authority. Read or preview unless applying an exact kept request.
+   * The host checks ownership, company rights and the owner's decision at commit.
+   * Reject by throwing a message safe for the caller. */
+  readonly showcase?: (extra: unknown, modelId: string, revision: number, request: ShowcaseRequest, apply: boolean, io: ApprovalIo) => Promise<Record<string, unknown>>;
   /** Authorized Files comparison for the selected hosted model, when available. */
   issuedAgain?(modelId: string): Promise<IssuedAgainRow[]>;
   readonly withModel: ModelAccess["withModel"];
@@ -383,7 +391,9 @@ export interface ScriptToolHost {
   readonly applyResume?: {
     readonly ledger: ApplyLedger;
     readonly scopeId: string;
-    /** Only the host's branch comparison may outlive a conversation. The caller reruns the script and checks access again. */
+    /** Only render receipts cross sessions. Re-run the script and verify its target, inputs and access on every poll. */
+    readonly renders?: ApplyLedger;
+    /** Only the host's branch comparison outlives a proposal preview. The caller reruns the script and checks access again. */
     readonly proposals?: {
       readonly ledger: ApplyLedger;
       current(modelId: string, plan: BranchProposalPlan): Promise<boolean>;

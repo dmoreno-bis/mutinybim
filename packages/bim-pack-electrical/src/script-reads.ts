@@ -1,4 +1,7 @@
 import { z } from "zod";
+import { branchWireSettingsCommand, branchWireSettingsSchema, readBranchWireSettings, reviewBranchWires } from "./circuiting/wire-settings";
+import { branchWireForVoltageDrop } from "./circuiting/branch-wire";
+import { electricalLinkDesign } from "./catalog/feeder-types";
 import { deviceSupplyLink, SUPPLY_FROM_HOST_KEY } from "./connections/host-supply";
 import { DEMAND_FACT_NAME, DEMAND_PROFILE_LIMITS, DemandProfileError, NEC_EDITIONS, NEC_LIGHTING_OCCUPANCIES, PERMITZIP_DESIGN_CRITERIA, necCite, necDwellingOptionalProfile, necEdition, noTablesForCode, notTheRecordedCode, resolveNecEdition, type LightingOccupancy, type StoredDemandProfile, type NecEdition } from "@permitzip/bim-calc";
 import { CONDUIT_TYPES, QUANTITIES, QUANTITY_KEYS, bagSummary, connectionTypeSummary, connectionTypes, elementsOfKind, linkAdapterId, linkServing, serviceLinkName, type ElementId, type ModelState } from "@permitzip/bim-kernel";
@@ -10,6 +13,7 @@ import { feederTypeText, feederTypes } from "./catalog/feeder-types";
 import { loadClasses } from "./catalog/load-classes";
 import { NEC_DEMAND_METHODS, demandChoiceProblem, electricalRulesForProfile, necElectricalRules, necRulesFor, profileElectricalRules, type NecDemandMethod } from "./calc/aggregation-rules";
 import { proposeFeederType } from "./calc/feeder-type";
+import { transformerCandidates } from "./calc/transformer-candidates";
 import { electricalCheck, nodesBelow } from "./connections/check";
 import { ElectricalLoadEngine, hasIncompleteLoad, missingLoadText, type ElectricalNodeReport, vaPerAmp } from "./connections/engine";
 import { deviceLoad, distributionEquipment } from "./connections/panel";
@@ -18,6 +22,7 @@ import { planRebalance } from "./connections/rebalance";
 import { modelCodeOutsideNec, readModelElectricalCodeRecord } from "./connections/recorded-code";
 import { CONNECTED_LOAD_ONLY, connectedLoadsOnly } from "./connections/rules";
 import { outageFrom } from "./connections/outage";
+import { modeledSupplyPaths } from "./connections/supply-path";
 import { standbyReport, standbySources } from "./connections/standby";
 import { disconnectPlanInput, planDisconnect } from "./connections/disconnect";
 import { disconnectStarter, distributionOf, electricalConnectorIds } from "./connections/systems";
@@ -26,7 +31,8 @@ import { reviewSelectedLuminaireSources } from "./photometrics/parameters";
 import { exportRadianceScene } from "./photometrics/radiance-export";
 import { DaylightStudyError, evaluateDaylightStudy } from "./photometrics/daylight-study";
 import { ELECTRICAL_TOOL_ARGS, type ElectricalPackRead } from "./agent-tools";
-import { loadScenarioScopeProblem, loadScenarios, loadScenariosSchema, scenarioPanelId } from "./load-scenarios";
+import { LOAD_SCENARIO_KINDS, loadScenarioScopeProblem, loadScenarios, loadScenariosSchema, scenarioPanelId } from "./load-scenarios";
+import { readRacewayProduct } from "./conduit/manufactured";
 import { CONDUIT_MAX_BENDS_DEG, CONDUIT_PRODUCTS, CONDUIT_TRADE_SIZES, conduitInternalAreas, conduitOutsideDiameterMm, racewayBendCodeCitation, racewayMinBendRadiusMm } from "./conduit/products";
 
 /**
@@ -281,13 +287,14 @@ function feederFromReport(model: ModelState, nec: NecEdition, panelId: string, r
   const per = vaPerAmp(info.supply);
   const continuousA = report.demand.continuousVa / per;
   const noncontinuousA = Math.max(0, report.demand.demandVa - report.demand.continuousVa) / per;
-  const sized = proposeFeederType(nec, PERMITZIP_DESIGN_CRITERIA, { system: info.supply, continuousA, noncontinuousA, ...(options.lengthFt ? { lengthFt: options.lengthFt } : {}), ...(options.material ? { material: options.material } : {}), ...(options.conduit ? { conduit: options.conduit } : {}) });
+  const sized = proposeFeederType(nec, PERMITZIP_DESIGN_CRITERIA, { system: info.supply, report, continuousA, noncontinuousA, ...(options.lengthFt ? { lengthFt: options.lengthFt } : {}), ...(options.material ? { material: options.material } : {}), ...(options.conduit ? { conduit: options.conduit } : {}) });
   if (!sized.entry) return { for: info.name, refused: sized.refusal };
   // Report the actual circuit result, without repeating its continuous
   // factor here or treating a rounded device rating as the load.
   const { demandVa, continuousVa, sizingVa, notes } = report.demand;
   const loadBasis = { demandVa, continuousVa, sizingVa, feederSizingVa: sized.run.detail.requiredA * per, notes, ...(report.demand.areaBasis ? { areaBasis: report.demand.areaBasis } : {}) };
   const issues = sized.run.issues.map((i) => i.message);
+  if (sized.phaseNote) issues.push(sized.phaseNote);
   const smaller = installed?.breakerA != null && sized.entry.ratingA < installed.breakerA;
   if (smaller) issues.unshift(`The proposed ${sized.entry.ratingA} A feeder is smaller than the ${installed.breakerA} A breaker installed on ${installed.link}${installed.conductors ? ` (${installed.conductors})` : ""}. Keep the installed feeder unless the load is verified complete and the smaller size is intended.`);
   return {
@@ -490,6 +497,38 @@ function feederRead(model: ModelState, input: unknown) {
   };
 }
 
+const TRANSFORMER_INPUT = z.object({
+  panel: z.string().min(1).max(200).describe("The board to feed, or a transformer already placed, by id or name."),
+  source: z.string().min(1).max(200).optional().describe("The board it would be fed from, by id or name. Absent: the primary voltage and the fault current aren't checked."),
+  type_ids: z.array(z.string().min(1).max(200)).max(50).optional().describe("Part types to compare: ids in the model or library ids. Absent: every transformer type in the model."),
+  nec_edition: edition, occupancy, method, profile, facts,
+}).strict();
+
+/** `electrical.transformer_candidates`: the types compared with one board's need, or why they can't be. */
+export function transformerCandidatesRead(model: ModelState, input: unknown, scope?: PackReadScope) {
+  const parsed = TRANSFORMER_INPUT.safeParse(input);
+  if (!parsed.success) return issuesIn(parsed.error);
+  const { data } = parsed;
+  const needed = [...LOAD_SCENARIO_KINDS, "level", "room", "space", "zone", "determination", "view"] as const;
+  const missing = scope ? needed.filter(kind => !scope.holdsAll(kind)) : [];
+  if (missing.length) return { refused: `A transformer comparison needs the complete load inventory and code record. Include all ${missing.join(", ")} records in the read.` };
+  const target = scenarioPanelId(model, data.panel, "the comparison");
+  if ("refused" in target) return target;
+  const source = data.source === undefined ? undefined : scenarioPanelId(model, data.source, "the comparison");
+  if (source && "refused" in source) return source;
+  const panelId = target.id, sourceId = source?.id;
+  const r = resolveModelElectricalRules(model, data.nec_edition, demandChoice(data));
+  if ("refused" in r) return r;
+  // The demand has to rest on a named edition: connected load alone would be a different question.
+  if (!r.edition) return { refused: "Say which NEC edition the project is under (2020 or 2023), or record code_of_record.electrical or jurisdiction on the model." };
+  const { report, refused } = electricalNodeSizingReport(model, panelId, new ElectricalLoadEngine(r.rules), followNodes(data));
+  if (refused) return { refused, ...(report?.demand.sizingHold ? { sizingHold: report.demand.sizingHold } : {}) };
+  if (!report) return { refused: `${data.panel} has no load report.` };
+  const out = transformerCandidates(model, panelId, report, { ...(data.type_ids ? { typeIds: data.type_ids } : {}), ...(sourceId ? { sourceId } : {}) });
+  if ("refused" in out) return out;
+  return { ...out, rules: { id: report.rules.id, label: report.rules.label, placeholder: report.rules.placeholder }, ...(r.note ? { note: r.note } : {}) };
+}
+
 const RADIANCE_EXPORT_INPUT = z
   .object({
     skyModel: z.enum(["cie_overcast", "cie_clear", "cie_intermediate"]).optional(),
@@ -631,13 +670,13 @@ function outageRead(model: ModelState, input: unknown, scope?: PackReadScope) {
     const target = traceTarget(distributionEquipment(els), panel, (item) => item.name);
     if (!target) return noPanel(els, panel);
     if ("refused" in target) return target;
-    return outageFrom(els, { partId: target.id as ElementId }) ?? noPanel(els, panel);
+    return outageFrom(els, { partId: target.id as ElementId }) ?? { refused: `Panel "${panel}" is demolished. Choose a panel that remains in the model.` };
   }
   const links = elementsOfKind(els, "service_link").filter((link) => linkAdapterId(link) === "electrical");
   const link = traceTarget(links, selector, (item) => serviceLinkName(els, item));
   if (link && "refused" in link) return link;
-  const report = link ? outageFrom(els, { linkId: link.id }) : null;
-  return report ?? { refused: `No electrical circuit or feeder "${selector}". Give a link id, or its drawn name as the panel schedule prints it ("HP-1-1,3,5").` };
+  if (link) return outageFrom(els, { linkId: link.id }) ?? { refused: `Cannot trace "${selector}". Check for a demolished circuit or a missing or demolished source.` };
+  return { refused: `No electrical circuit or feeder "${selector}". Give a link id, or its drawn name as the panel schedule prints it ("HP-1-1,3,5").` };
 }
 
 const STANDBY_INPUT = z
@@ -675,6 +714,56 @@ function luminaireSourceRead(model: ModelState, input: unknown) {
     return { refused: "The model revision changed. Read the selected fixtures again." };
   }
   return reviewSelectedLuminaireSources(model, fixtureIds);
+}
+
+const WIRE_SETTINGS_PLAN = z.strictObject({
+  id: z.string().min(1),
+  settings: branchWireSettingsSchema,
+  decision: z.strictObject({
+    decidedBy: z.string().trim().min(1),
+    decidedAt: z.iso.datetime({ offset: true }),
+    reasoning: z.string().trim().min(1),
+  }),
+});
+
+function branchWireSettingsRead(model: ModelState, input: unknown, scope?: PackReadScope) {
+  if (!scope?.holdsAll("determination")) return { refused: 'Include "determination" in reads.kinds to see the project wire defaults.' };
+  const parsed = z.strictObject({ plan: WIRE_SETTINGS_PLAN.optional() }).safeParse(input);
+  if (!parsed.success) return issuesIn(parsed.error);
+  try {
+    const spec = parsed.data.plan;
+    // Scripts receive their own copy, never the cached project settings.
+    if (!spec) return branchWireSettingsSchema.parse(readBranchWireSettings(model.elements));
+    return { command: branchWireSettingsCommand(model.elements, spec.settings, { id: spec.id, ...spec.decision }) };
+  } catch (error) {
+    return { refused: error instanceof Error ? error.message : "Check the project branch wire settings." };
+  }
+}
+
+function branchWireReviewRead(model: ModelState, input: unknown, scope?: PackReadScope) {
+  if (!scope?.complete) return { refused: "Review every branch with reads: { all: true }, without a level or zone." };
+  const parsed = z.strictObject({}).safeParse(input);
+  if (!parsed.success) return issuesIn(parsed.error);
+  return reviewBranchWires(model);
+}
+
+const BRANCH_WIRE_INPUT = z.object({
+  linkId: z.string().min(1), phaseSize: z.string().min(1), necEdition: edition,
+}).strict();
+
+function branchWireRead(model: ModelState, input: unknown, scope?: PackReadScope) {
+  const parsed = BRANCH_WIRE_INPUT.safeParse(input);
+  if (!parsed.success) return issuesIn(parsed.error);
+  const { linkId, phaseSize, necEdition: year } = parsed.data;
+  if (!year && scope && (!scope.holdsAll("determination") || !scope.holdsAll("view"))) {
+    return { refused: "Include determinations and views in reads or specify necEdition for the branch wire." };
+  }
+  const link = model.elements[linkId];
+  if (link?.kind !== "service_link") return { refused: "Include the branch circuit in the script reads." };
+  const existing = electricalLinkDesign(link);
+  const result = branchWireForVoltageDrop(model, link, phaseSize, existing?.conductors?.material ?? "cu",
+    existing?.ratingA ?? null, year ? necEdition(year) : undefined);
+  return result.conductors ? { linkId, ...result } : result;
 }
 
 function disconnectRead(model: ModelState, input: unknown) {
@@ -727,8 +816,12 @@ function deviceLoadRead(model: ModelState, input: unknown, scope?: PackReadScope
 
 export const ELECTRICAL_SCRIPT_READS: readonly ElectricalPackRead[] = [
   { id: "electrical.device_load", label: "Apparent power on the first device connector", run: deviceLoadRead },
+  { id: "electrical.branch_wire_settings", label: "Read or plan project copper wire defaults by breaker and voltage drop target", run: branchWireSettingsRead },
+  { id: "electrical.branch_wire_review", label: "Review branch wire sizes and voltage drop against project defaults", run: branchWireReviewRead },
+  { id: "electrical.branch_wire", label: "Manual branch wire and proportional equipment ground for voltage drop", run: branchWireRead },
   { id: "electrical.disconnect_plan", label: "Plan inserting or removing an inline disconnect", run: disconnectRead },
   { id: "electrical.disconnect_starter", label: "Local disconnect type for the supply voltage and switch rating", run: disconnectStarterRead },
+  { id: "electrical.raceway_product", label: "Build a conduit body or sweep part definition from a drawing", run: (_model, input) => readRacewayProduct(input) },
   { id: "electrical.conduit_products", label: "Conduit types, trade sizes, outside diameters, internal areas and bend radii", run: conduitProductsRead },
   { id: "electrical.load_inventory", label: "Recorded panel VA and missing circuit data, without sizing", run: inventoryRead },
   { id: "electrical.loads", label: "A panel's connected and demand loads, per phase, and declared simultaneous-load scenarios", run: loadsRead },
@@ -737,6 +830,8 @@ export const ELECTRICAL_SCRIPT_READS: readonly ElectricalPackRead[] = [
   { id: "electrical.rebalance_plan", label: "Phase moves that balance a panel", run: rebalanceRead },
   { id: "electrical.circuit_template_plan", label: "A room template's circuits for the units given", run: templateRead },
   { id: "electrical.feeder_proposal", label: "The feeder a panel's demand load needs", run: feederRead },
+  { id: "electrical.transformer_candidates", label: "Transformer types compared with a board's demand, voltage and phases: loading, full-load amps, %Z and secondary fault current; picks none", run: transformerCandidatesRead },
+  { id: "electrical.supply_path", label: "Positive modeled path from a named distribution source to selected loads; single-path radial connectivity only", run: modeledSupplyPaths },
   { id: "electrical.outage", label: "What loses power when a breaker opens: equipment, loads and the rooms they serve, and what stays on and why", run: outageRead },
   { id: "electrical.standby", label: "Standby sources (generator, transfer switch, UPS, inverter), what one backs up, and emergency loads no standby source reaches", run: standbyRead },
   { id: "electrical.luminaire_source_evidence", label: "The distribution and aiming used by selected native luminaires", run: luminaireSourceRead },

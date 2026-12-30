@@ -6,6 +6,7 @@ import { networkOf } from "./network";
 import { draftElements } from "./store";
 import { checkHostedMotion } from "./joins/hosted-openings";
 import { carryJoinedEndsOfMove } from "./joins/carry";
+import { openingOverRecess, recessNotes } from "./hosting/recess-problems";
 import { translatedFlatLine } from "./placement/line-face";
 import { isKernelElementKind } from "./registry/element-kinds";
 import { connectorEndsTable } from "./kinds/ends";
@@ -56,6 +57,8 @@ import { executeSheetMarkupCommand, isSheetMarkupCommand, sheetMarkupCommandSche
 import { executeQuestionCommand, isQuestionCommand, questionCommandSchemas } from "./questions/commands";
 import { executeSubmittalCommand, isSubmittalCommand, submittalCommandSchemas } from "./submittals/commands";
 import { executeGraphCommand, graphCommandSchemas, isGraphCommand, publishDeterminationNote, strictProvenanceRefusal } from "./graph/commands";
+import { surfaceCoverageRefusal } from "./placement/surface-coverage";
+import { surfaceCoverageConfirmationSchema } from "./placement/surface-coverage-types";
 import { executeLifecycleCommand, isLifecycleCommand, lifecycleCommandSchemas } from "./lifecycle/commands";
 import { executeSaveAnalysisResult, saveAnalysisResultSchema } from "./analysis/result-record";
 import { executeRecordFindingDisposition, recordFindingDispositionSchema } from "./findings/record";
@@ -408,6 +411,8 @@ export const editBatchCommandSchemas = [
     expectedHeadRevision: z.number().int().min(0).optional(),
     /** Optional determination ids explicitly overridden by this batch when `strictProvenance` is enabled. */
     overrideDeterminationIds: z.array(z.string().min(1).max(ELEMENT_ID_MAX_LENGTH)).max(200).optional(),
+    /** Optional floor-finish coverage confirmations bound by digest to the target and proposed final geometry. */
+    coverageConfirmations: z.array(surfaceCoverageConfirmationSchema).max(64).readonly().optional(),
     /** For an exact saved-revision preview: refuse rather than rebasing this batch onto a newer head. */
     expectedRevision: z.number().int().min(0).optional(),
     /** Authority-issued copy identity. Presence opts into the stronger exact-copy contract, not numeric-only revision. */
@@ -518,7 +523,7 @@ const packCommandRuns: StepRuns<EditStep> = {
     const def = type === undefined ? null : packCommand(type);
     if (!def?.runs) throw new KernelError("invalid_value", `A ${type ?? "missing"} step can't run with others of its kind`, []);
     const run = def.runs;
-    return withModelStatePacks(model, () => run(model, steps));
+    return withModelStatePacks(model, () => withRecessRefusal(model, def.type, run(model, steps)));
   },
 };
 
@@ -561,11 +566,14 @@ function executeEditBatch(model: ModelState, command: EditBatchCommand, context:
   // overhang check too: a later step may move the frame back inside (place, then pack the sheet), so
   // the caller decides it once on what the whole batch leaves behind.
   const res = executeSteps(model, steps, (m, step) => executeCommandInternal(m, step, who, false, false), command.label ?? "Batch of edits", packCommandRuns);
-  if (!res.ok || model.settings.strictProvenance !== true) return res;
+  if (!res.ok) return res;
+  const confirmations = [...(command.coverageConfirmations ?? []), ...(context.coverageConfirmations ?? [])];
+  const guarded = context.skipCoverageGuard ? res : surfaceCoverageRefusal(model, res, confirmations);
+  if (!guarded.ok || model.settings.strictProvenance !== true) return guarded;
   const collected = collectBatchProvenanceIds(steps);
   const supersededIds = [...new Set(collected.superseded)];
   const overrideIds = [...new Set([...(command.overrideDeterminationIds ?? []), ...(context.overrideDeterminationIds ?? []), ...collected.overrides])];
-  return strictProvenanceRefusal(model, res, { supersededDeterminationIds: supersededIds, overrideDeterminationIds: overrideIds });
+  return strictProvenanceRefusal(model, guarded, { supersededDeterminationIds: supersededIds, overrideDeterminationIds: overrideIds });
 }
 
 function isPartCommand(command: Command): command is PartCommand {
@@ -595,6 +603,30 @@ function withViewportWarnings(result: ExecuteResult): ExecuteResult {
   return { ...result, summary: [...(result.summary ?? []), ...found.map((o) => o.message)] };
 }
 
+/** Commands that put back or bring in records as they were stored: an overlap in them is reported, never refused. */
+const STORED_RECORD_COMMANDS: ReadonlySet<string> = new Set(["undo", "merge_branch_part", "discard_branch_changes", "import_elements"]);
+
+/**
+ * A command that puts a door or window over a wall's recess is refused, as one that puts two doors over each other is.
+ * Each step of a batch is judged on its own, so a script's preview and the batch it lands agree.
+ */
+function withRecessRefusal(before: ModelState, type: string, result: ExecuteResult): ExecuteResult {
+  if (!result.ok || type === "batch_edits" || STORED_RECORD_COMMANDS.has(type)) return result;
+  const refusal = openingOverRecess(before, result.model, result.changedIds);
+  return refusal ? { ok: false, error: { code: "invalid_value", message: refusal.message, elementIds: refusal.elementIds } } : result;
+}
+
+/** An edit that leaves a recess uncut, cut off or over a door says so. Decided once per edit on its final state, as `withViewportWarnings` is. */
+function withRecessNotes(before: ModelState, result: ExecuteResult): ExecuteResult {
+  if (!result.ok) return result;
+  const notes = recessNotes(before, result.model, [...result.changedIds, ...result.removedIds]);
+  // A command that ran another one already carries its words.
+  const said = new Set(result.summary);
+  const fresh = notes.filter((note) => !said.has(note));
+  if (fresh.length === 0) return result;
+  return { ...result, summary: [...(result.summary ?? []), ...fresh] };
+}
+
 registerConnectIntoExecutor((model, command) => executeCommand(model, command));
 
 /**
@@ -615,12 +647,19 @@ function executeCommandInternal(
   command: Command | PackCommand,
   context: CommandContext,
   enforceStrictProvenance: boolean,
-  /** False for a step inside a batch: the batch reports overhanging viewports once, on its final state. */
-  viewportWarnings: boolean,
+  /** False for a step inside a batch: the batch reports overhanging viewports and recesses once, on its final state. */
+  finalState: boolean,
 ): ExecuteResult {
-  const res = withModelStatePacks(model, () =>
-    isKernelCommand(command) ? executeCommandInScope(model, command, context, viewportWarnings) : executePackCommand(model, command, context),
-  );
+  const res = withModelStatePacks(model, () => {
+    const done = withRecessRefusal(model, command.type, isKernelCommand(command) ? executeCommandInScope(model, command, context, finalState) : executePackCommand(model, command, context));
+    const noted = finalState ? withRecessNotes(model, done) : done;
+    // Stored records may predate a target on the receiving branch. The
+    // recess exception above cannot waive its explicit coverage policy.
+    if (!finalState || !noted.ok || context.skipCoverageGuard || command.type === "batch_edits") {
+      return noted;
+    }
+    return surfaceCoverageRefusal(model, noted, context.coverageConfirmations ?? []);
+  });
   if (!enforceStrictProvenance || !res.ok || model.settings.strictProvenance !== true) return res;
   if (
     command.type === "batch_edits" ||
@@ -717,8 +756,10 @@ function executeCommandInScope(model: ModelState, command: KernelCommand, contex
   if (isPipeSizeCommand(command)) return guard(() => executePipeSizeCommand(model, command, executeCommand));
   if (command.type === "drag_run") {
     // Along a piece and square to it at once is two drags; they save as one.
-    const split = splitDragRun(model, command);
-    if (split) return guard(() => executeSplitDrag(model, split, executeCommand));
+    return guard(() => executeStretchCommand(model, command, (adjusted) => {
+      const split = splitDragRun(model, adjusted);
+      return split ? executeSplitDrag(model, split, executeCommand) : null;
+    }));
   }
   if (isFittingCommand(command)) return guard(() => executeFittingCommand(model, command));
   if (isStretchCommand(command)) return guard(() => executeStretchCommand(model, command));

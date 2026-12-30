@@ -1,5 +1,28 @@
-import { equipmentOperatingMass, equipmentWeight } from "@permitzip/bim-pack-structural";
-export type { EquipmentWeightInput, EquipmentWeightResult } from "@permitzip/bim-pack-structural";
+import {
+  equipmentOperatingMass,
+  equipmentWeight,
+  metalDeckChecks as checkMetalDecks,
+  simpleBeamReactionBounds,
+  type MetalDeckCheck,
+} from "@permitzip/bim-pack-structural";
+import { onWorking } from "./working";
+export type {
+  AuthoredForce,
+  AuthoredLength,
+  AuthoredLineLoad,
+  BoundedPartialLoad,
+  BoundedPointLoad,
+  EquipmentWeightInput,
+  EquipmentWeightResult,
+  SimpleBeamForceUnit,
+  SimpleBeamLengthUnit,
+  SimpleBeamLineLoadUnit,
+  SimpleBeamReactionBound,
+  SimpleBeamReactionBoundsInput,
+  SimpleBeamReactionBoundsProvenance,
+  SimpleBeamReactionBoundsResult,
+  SimpleBeamReactionEnd,
+} from "@permitzip/bim-pack-structural";
 import type { ScriptContext } from "./context";
 import { padFooting } from "./kit-pad-footing";
 import { wallFraming } from "./kit-wall-framing";
@@ -238,5 +261,14 @@ function equipmentMass(ctx: ScriptContext, partId: string): Measure | null {
   return value === null ? null : { kind: "mass", value };
 }
 
+/**
+ * Every metal deck (or those named) against the weight, allowable load and span entered on it: `ok`, `over` or
+ * `not_checked`, with the reason. Wind uplift and diaphragm shear are never checked. Include beams and slabs in reads.
+ */
+function metalDeckChecks(ctx: ScriptContext, deckIds?: string | readonly string[]): MetalDeckCheck[] {
+  const ids = deckIds === undefined ? undefined : typeof deckIds === "string" ? [deckIds] : deckIds;
+  return onWorking(ctx, "structural.metalDeckChecks", (model) => checkMetalDecks(model, ids));
+}
+
 /** Structural script kit. Reads are subject to the script's declared model slice. */
-export const structural = Object.freeze({ loadCriteria, simpleBeamFromCriteria, equipmentMass, equipmentWeight, ...padFooting, ...serviceNetworks, ...woodHouse, ...woodPurchase, ...woodFabrication, ...woodEngineering, ...wallFraming, ...woodDesign, ...woodMembers, ...woodProducts, ...floorFraming, ...roofFraming, ...gravityTransfer, ...lateralSystem, ...connectors, ...roofUplift, ...connectorCatalog, ...fireBlocking, ...lumberOrder, ...wallBracing, ...framingCuts, ...serviceRoutes, ...woodOrder, ...houseFraming, ...steelFraming, ...steelDecks, ...foundationLayout, ...foundationDepth, ...masonry, ...structuralSheetSet });
+export const structural = Object.freeze({ loadCriteria, simpleBeamFromCriteria, simpleBeamReactionBounds, equipmentMass, equipmentWeight, metalDeckChecks, ...padFooting, ...serviceNetworks, ...woodHouse, ...woodPurchase, ...woodFabrication, ...woodEngineering, ...wallFraming, ...woodDesign, ...woodMembers, ...woodProducts, ...floorFraming, ...roofFraming, ...gravityTransfer, ...lateralSystem, ...connectors, ...roofUplift, ...connectorCatalog, ...fireBlocking, ...lumberOrder, ...wallBracing, ...framingCuts, ...serviceRoutes, ...woodOrder, ...houseFraming, ...steelFraming, ...steelDecks, ...foundationLayout, ...foundationDepth, ...masonry, ...structuralSheetSet });

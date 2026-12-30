@@ -21,6 +21,8 @@ import { unitSystemOf, type UnitSystem } from "../display-units";
  * Shared across the editor's Visual Branch Diff, Agent Proposal Review Queue,
  * and `@permitzip/bim-script` (`documents.impactedSheets`).
  */
+import { planRequestsRun } from "./view-visibility";
+import { elementsDrawnInView } from "./element-in-crop";
 import { compareSheetReportOrder } from "./set-order";
 import { detailItemBounds } from "../annotation/detailing";
 import { markupBounds } from "../annotation/markups";
@@ -29,7 +31,7 @@ import { textBlockFor, type TextBlock } from "../annotation/text-note";
 import { evaluateChart } from "../charts/evaluate";
 import { chartReadsChange, chartViewPrimitives } from "../charts/view";
 import { documentIndex } from "../commands/views";
-import { disciplineCovers } from "../disciplines/registry";
+import { disciplineDraws } from "../import/imported-disciplines";
 import type { DrawingItem } from "../documents";
 import { levelOf } from "../fields/providers/level-room";
 import { compareModels, type ElementDiffStatus, type ModelDiffSummary } from "../graph/model-diff";
@@ -1029,8 +1031,8 @@ function projectElementOntoViewport(
   } else {
     const viewDisc = typeof view.props?.discipline === "string" ? view.props.discipline : undefined;
     const elDisc = elementDiscipline(el);
-    if (viewDisc && elDisc && viewDisc !== "coordination" && viewDisc !== "general" && !disciplineCovers(viewDisc, elDisc)) {
-      return null;
+    if (viewDisc && elDisc && viewDisc !== "coordination" && viewDisc !== "general" && !disciplineDraws(viewDisc, model.elements, el)) {
+      if (!planRequestsRun(model.elements, view, el) || !elementsDrawnInView(model, view, new Set([elementId])).length) return null;
     }
   }
 

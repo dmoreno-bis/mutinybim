@@ -16,7 +16,9 @@ Only run scripts you trust. Local scripts run with your user permissions.
 ## Remote models
 
 Use `npx mutiny` for the installed command or the checkout command above. Login opens
-your browser and saves a read-only grant in your OS keychain. Limit it with
+your browser and saves a read-only grant in your OS keychain (falling back to a
+restricted `0600` credential file in your user config directory when no OS keychain
+is available, never inside model files or repositories). Limit it with
 `--model` or select another host with `--server` or `MUTINYBIM_SERVER`.
 Use a model ID or a link from the same host. The CLI saves one hosted login
 per server. Run `mutiny auth status` to check its scope and `mutiny auth logout`
@@ -35,6 +37,10 @@ mutiny auth logout
 
 Remote checks exit 1 on model issues. Exports download the snapshot and
 write locally. Specify `--server` for remote sheets to distinguish IDs from files.
+
+To write moved objects back onto the IFC file a model was imported from, add
+`--base original.ifc`. Add `--keep-original` to keep the file's own version of what an
+edit can't be told from. See [what it changes and when it stops](../../docs/IFC-INTERCHANGE.md#write-moved-objects-back-onto-the-original-file).
 
 ### Edit a proposal or private option
 

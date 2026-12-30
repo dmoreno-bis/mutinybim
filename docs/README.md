@@ -11,6 +11,7 @@ your browser. The hosted app is at [app.mutinybim.com](https://app.mutinybim.com
 ## Running it yourself
 
 - [Run MutinyBIM on your computer](RUNNING-LOCALLY.md): the demo, Docker, sign-in and the other commands
+- [Headless image and CI recipe](HEADLESS-CI.md): run `mutiny` and `mutiny mcp` in CI and agent containers with no editor
 - [Connect an AI assistant](CONNECT-AN-AGENT.md): the tool server and its options
 - [Why the local CLI or a model file won't open](LOCAL-CLI.md): `mutiny doctor`, read only
 
@@ -26,6 +27,8 @@ your browser. The hosted app is at [app.mutinybim.com](https://app.mutinybim.com
 - [Residential wood structures](RESIDENTIAL-WOOD.md): a wood house from framing to
   lumber list, and what is refused. Its [coverage](RESIDENTIAL-WOOD-COVERAGE.md)
   has a row for each capability
+- [Structural graphics standard](STRUCTURAL-GRAPHICS.md): line widths, marks and layout for structural drawings, and what is built
+- [Decisions: structural graphics profile](structural-decisions/graphics-profile.md)
 - [Structural visual library](STRUCTURAL-VISUAL-ASSETS.md): detailed 3D framing,
   hardware, steel and foundation pieces, and what they don't tell a check
 - [Decisions: structural visual library](structural-decisions/visual-assets.md)

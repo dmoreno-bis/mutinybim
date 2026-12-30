@@ -17,7 +17,7 @@ import { arrivalReadIssue, previousArrivalReaders } from "./stair-reads";
 export type { DecisionReview } from "@permitzip/bim-lint";
 import { clashDelta, type ClashDelta } from "./merge-clash-comparison";
 import { layerThicknessRule } from "@permitzip/bim-pack-architecture";
-import { clashComparisonKey, DUPLICATE_PIPE_RULE, NEARBY_FAMILY_RULE, prepareClashDecision, type DecisionReview, type Steps, ALL_RULES, findingId, finish, stepsWithin, findingOnLevel, LintEngine, ruleNotChecked, activeLintRules, ruleOverrideProblems, type RuleParamValue, effectiveLintConfig, inspectLintRules, linkedIndexesFromSources, notCheckedWords, planRuleSettings, readLintConfig, RULESETS, constructabilityOptionsProblem, constructabilityReview, type ConstructabilityCategory, type ConstructabilityOptions, type ConstructabilityReview, ruleSettingSources, rulesFor, rulesTurnedOff, type RuleDef, type RuleTurnedOff, type Finding, type LinkedRef, type RuleParamEntry, type RuleSettingPatch, type RuleSettingSource, type Ruleset, type Severity } from "@permitzip/bim-lint";
+import { clashComparisonKey, componentAssumedBody, DUPLICATE_PIPE_RULE, STRUCTURAL_PART_RULE, NEARBY_FAMILY_RULE, prepareClashDecision, type DecisionReview, type Steps, ALL_RULES, findingId, finish, stepsWithin, findingOnLevel, LintEngine, ruleNotChecked, activeLintRules, ruleOverrideProblems, type RuleParamValue, effectiveLintConfig, inspectLintRules, linkedIndexesFromSources, notCheckedWords, planRuleSettings, readLintConfig, RULESETS, constructabilityOptionsProblem, constructabilityReview, type ConstructabilityCategory, type ConstructabilityOptions, type ConstructabilityReview, ruleSettingSources, rulesFor, rulesTurnedOff, type RuleDef, type RuleTurnedOff, type Finding, type LinkedRef, type RuleParamEntry, type RuleSettingPatch, type RuleSettingSource, type Ruleset, type Severity } from "@permitzip/bim-lint";
 import {
   DEFAULT_SETTINGS,
   MAX_REFERENCE_TRIANGLES,
@@ -77,12 +77,14 @@ import {
 } from "@permitzip/bim-kernel";
 import { placementIndexSteps, previewPlacementFindings } from "./duplicate-preview";
 import { touchedScopeOf, touchedScopeWarning } from "./touched-scope";
-import { measureIn, type Measure } from "@permitzip/bim-units";
+import { lengthOptionIn } from "./length-option";
+import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import type { Point3Spec } from "./kit-documents";
 import type { ScriptContext } from "./context";
 import { assemblyFireEvidence } from "./kit-fire-evidence";
 export type { AssemblyFireEvidenceInput, AssemblyFireEvidenceReport, AssemblyFireEvidenceSpec } from "./kit-fire-evidence";
 import { assertKnownOptions, knownOptionKeys, nearestOf } from "./option-keys";
+import { refuseExtraUnit } from "./length-option";
 import { dockLeveller } from "./kit-dock-leveller";
 export type { DockLevellerFixture } from "@permitzip/bim-moves";
 import { steerSlew, type SteerSlewCheck } from "./kit-steer-slew";
@@ -90,15 +92,23 @@ export type { SteerSlewCheck };
 export type { SteerSlewInput } from "@permitzip/bim-moves";
 import { routedTension } from "./kit-routed-tension";
 export type { RoutedTensionFixture } from "@permitzip/bim-moves";
-import { articulatedYard, heldTrack, loadedHandover, drivenMotion, move, uses, scissorLift, momentBalance } from "./kit-move";
-export type { ArticulatedYardCheck, HeldTrackCheck, LoadedHandoverCheck, DeclaredGraphCheck } from "./kit-move";
-export type { ArticulatedYardInput, LoadHandoverInput, HeldTrackInput, TierCheck, TierFixture, ScissorLiftInput, ScissorLiftSectionRect, MomentBalanceInput } from "@permitzip/bim-moves";
+export type { VehicleSteerInput } from "./kit-move";
+import { blindShade, articulatedYard, heldTrack, loadedHandover, drivenMotion, move, timedVehiclePair, uses, scissorLift, momentBalance, vehicleSteer } from "./kit-move";
+export type { FlexPaveInput, ArticulatedYardCheck, HeldTrackCheck, LoadedHandoverCheck, DeclaredGraphCheck } from "./kit-move";
+export type { FlexPaveCheck, ArticulatedYardInput, LoadHandoverInput, HeldTrackInput, TierCheck, TierFixture, ScissorLiftInput, ScissorLiftSectionRect, MomentBalanceInput, VehicleSteerWitnessCheck } from "@permitzip/bim-moves";
 import { trailerHitch, type TrailerHitchCheck } from "./kit-trailer-hitch";
 export type { TrailerHitchCheck };
 export type { TrailerHitchInput } from "@permitzip/bim-moves";
 import { ScriptReadError, sliceAsModel, sliceHoldsAll, unreadLinksWords, type ModelSlice } from "./slice";
 import { ScriptBuildError, comparingResults, onCompleteWorking, onUneditedInput, onWorking, onWorkingWithTouched, reportKeys, sliceOf } from "./working";
-import { floorFinishCoverage } from "./floor-finish-coverage";
+import {
+  confirmFloorFinishExclusion,
+  configureFloorFinishCoverage,
+  floorFinishCoverage,
+  floorFinishCoverageTargets,
+  removeFloorFinishCoverage,
+  validateFloorFinishCoverage,
+} from "./floor-finish-coverage";
 import { readFindingLedger, type FindingLedgerSpec } from "./finding-trace";
 import type { FindingTrace } from "@permitzip/bim-kernel/findings";
 import { servicesIn } from "./services-in";
@@ -109,6 +119,7 @@ import { assertFallHazardsSpec, readFallHazards, type FallHazardsSpec } from "./
 import { disciplinesInUseRead } from "./kit-disciplines";
 import type { FallHazardReport } from "@permitzip/bim-pack-architecture";
 import { GroupedLintOptionsError, evaluateGroupedLint, type GroupedLintOptions, type GroupedLintReport } from "@permitzip/bim-lint";
+import { clearanceEvidence as lintClearanceEvidence, type ClearanceEvidence as LintClearanceEvidence, type ClearanceEvidenceStatus } from "@permitzip/bim-lint";
 import { partialApplyPlan, type PartialApplyPlanReport, type PartialApplyPlanSpec } from "./kit-partial-apply";
 export type { PartialApplyChange, PartialApplyPlanReport, PartialApplyPlanSpec } from "./kit-partial-apply";
 import { RISK_BUCKETS, RISK_SOURCES, evaluateRiskReport, openQuestionsOf, type RiskChangeInput, type RiskFindingInput, type RiskReport, type RiskReportOptions, type RiskSource } from "./risk-report";
@@ -119,10 +130,22 @@ export type { RiskBucket, RiskBucketKind, RiskChangeInput, RiskChanges, RiskLoca
 export { CONSTRUCTABILITY_CATEGORIES, CONSTRUCTABILITY_CATEGORY_WORDS } from "@permitzip/bim-lint";
 export type { ConstructabilityCategory, ConstructabilityFinding, ConstructabilityLevelRow, ConstructabilityNotChecked, ConstructabilityReview, ConstructabilityRuleRow } from "@permitzip/bim-lint";
 
+import { checkOperations, listOperations, removeOperation, saveOperation, type CheckOperationsSpec, type SaveOperationSpec, type SavedOperationEntry, type SavedOperationSummary, type SavedOperationsReport } from "./kit-saved-operations";
+export type { CheckOperationsSpec, SaveOperationDestinationSpec, SaveOperationPayloadSpec, SaveOperationSpec, SaveOperationStepSpec, SavedOperationEntry, SavedOperationSummary, SavedOperationsReport } from "./kit-saved-operations";
+
 export type { GutterCoverage, GutterCoverageSpec };
 export type { OpenSpaceBoundariesSpec, OpenSpaceBoundary, OpenSpaceBoundariesResult };
-export type { FloorFinishCoverage, FloorFinishCoverageSpec } from "./floor-finish-coverage";
-export type { ServiceCircuit, ServiceInZone, ServicesInRegion, ServicesInResult, ServicesInSpec } from "./services-in";
+export type {
+  ConfiguredFloorFinishCoverageTarget,
+  FinishZone,
+  FloorFinishCoverage,
+  FloorFinishCoverageSpec,
+  FloorFinishCoverageTargetSpec,
+  FloorFinishCoverageValidation,
+  FloorFinishCoverageValidationSpec,
+  FloorFinishExclusionConfirmationSpec,
+} from "./floor-finish-coverage";
+export type { ServiceCircuit, ServiceInZone, ServicesInPlanRegion, ServicesInRegion, ServicesInResult, ServicesInSpec } from "./services-in";
 export type { InsulationFitResult, InsulationFitSpec, InsulationPenetrationResult, InsulationPenetrationSpec };
 
 /**
@@ -137,7 +160,7 @@ export type { InsulationFitResult, InsulationFitSpec, InsulationPenetrationResul
  * the wall, and any other linked element it meets, still is.
  */
 
-export const CLASH_TYPES = ["hard", "self", "soft", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions", "structure", "door_clearance", "drawings", "duplicates", "nearby_family"] as const;
+export const CLASH_TYPES = ["hard", "self", "soft", "penetrations", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions", "structure", "door_clearance", "drawings", "duplicates", "nearby_family", "structural_parts"] as const;
 export type ClashType = (typeof CLASH_TYPES)[number];
 
 /** An absent stair has no marker. */
@@ -232,15 +255,19 @@ const WALL_ATTACHMENT_RULES = ["wall-junction-target", "wall-junction-coverage",
 
 // These reviews run only when requested by clash type or by the rule ID
 // returned in a finding. Keep them out of ordinary coordination runs.
-const REVIEWS_ON_REQUEST = [DUPLICATE_PIPE_RULE, NEARBY_FAMILY_RULE, layerThicknessRule, sweepWallRule];
-const reviewsNamed = (only: readonly string[] | null | undefined) => REVIEWS_ON_REQUEST.filter((rule) => only?.includes(rule.id));
+const REVIEWS_ON_REQUEST = [DUPLICATE_PIPE_RULE, NEARBY_FAMILY_RULE, STRUCTURAL_PART_RULE, layerThicknessRule, sweepWallRule];
+const requestedReviews = (types: ReadonlySet<string> | null, only: readonly string[] | null | undefined) =>
+  REVIEWS_ON_REQUEST.filter((rule) => types ? types.has(rule.id) : only?.includes(rule.id));
 
 const RULES_FOR_TYPE: Readonly<Record<ClashType, readonly string[]>> = {
   duplicates: ["duplicate-footprint", DUPLICATE_PIPE_RULE.id],
   nearby_family: [NEARBY_FAMILY_RULE.id],
+  // On request: drawn hardware can overlap on purpose. A cast-in piece that comes out of its host is the same question.
+  structural_parts: [STRUCTURAL_PART_RULE.id, "cast-in-host"],
   hard: ["clash-hard"],
   self: ["clash-self"],
   soft: ["clash-soft"],
+  penetrations: ["penetration"],
   // Mechanical also checks for missing air clearances and usable service space.
   clearance: ["clearance-intrusion", "equipment-air-clearance-missing", "equipment-service-space"],
   dedicated_space: ["dedicated-space-intrusion"],
@@ -263,7 +290,7 @@ const SEVERITY_RANK: Readonly<Record<Severity, number>> = { error: 0, warning: 1
 export interface ClashCheckSpec {
   /** "coordination" (default: hard and soft clashes, clearances), "default", "documents" or "issue". */
   readonly ruleset?: Ruleset;
-  /** Filter findings to specific clash categories ("hard", "self", "soft", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions", "structure": member against member, precast bearing and beam ends on nothing; "door_clearance": Beams, MEP and components in a door's swing or landing; "drawings": walls and columns off a linked CAD or vector PDF drawing; "duplicates": slabs or same-category parts on one footprint and same-service pipes run twice; "nearby_family": same-level parts of one family under 1 m apart). */
+  /** Filter findings to specific clash categories ("hard", "self", "soft", "penetrations", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions", "structure": member against member, precast bearing and beam ends on nothing; "door_clearance": Beams, MEP and components in a door's swing or landing; "drawings": walls and columns off a linked CAD or vector PDF drawing; "duplicates": slabs, same-category parts or matching straight walls on one footprint and same-service pipes run twice; "nearby_family": same-level parts of one family under 1 m apart; "structural_parts": tendons, tie rods, bars and other structural parts against each other and against beams, columns and footings). */
   readonly types?: readonly ClashType[];
   /** Minimum severity to include ("error", "warning", or "info"). */
   readonly minSeverity?: Severity;
@@ -307,7 +334,7 @@ export interface ClashCheckSpec {
   /**
    * Run these rules and no others (their ids, as `checks.rules` lists them). The check then costs
    * what those rules cost, so a code check on a large model fits inside a script run. With no
-   * `ruleset` given, every rule set is searched ("issue"). A misspelt id is refused.
+   * `ruleset` given, every rule set is searched ("issue"). A misspelt id is refused. Use "water-straight-drop" to review offsets below a domestic water main.
    * Use ["no-host"] for ceiling air terminals and any part whose type's hosting is "ceiling" (a sensor, a light): it finds
    * one with no ceiling, slab or roof at its height, or one above the ceiling. Ceilings are read at the part's centre.
    * Lights and electrical devices whose type has no hosting are counted in `not_checked`.
@@ -323,7 +350,7 @@ export interface ClashCheckSpec {
   readonly ruleParams?: Readonly<Record<string, Readonly<Record<string, RuleParamValue>>>>;
 }
 
-/** `checks.doorClearance`: which doors' clear floor to check, and how deep the landing is. */
+/** `checks.doorClearance`: which doors to check, and the depth of each landing or rolling door approach. */
 export interface DoorClearanceSpec {
   /** Where the landing depth comes from: "IRC R311.3" (36 in., exterior doors) or "IBC 1010.1.5" (44 in. under the 2021 code); "IBC 1010.1.5 Exception" (36 in.) for Groups R-3 and U and within individual R-2 units. "IBC 1010.1.6" (44 in.) is the earlier section number. Default: the stored rule setting, else the building code and whole-building occupancy the model records, else IBC 1010.1.5, which each finding calls assumed. */
   readonly codeBasis?: DoorLandingBasis;
@@ -461,6 +488,25 @@ function clashFilters(options: RawClashReportOptions): ClashFilter[] {
   return given.flatMap(([name, on]) => (on ? [name] : []));
 }
 
+/** What held a clash check to part of the model. */
+export type ClashCoverageLimit = "touched elements" | "ids" | "level" | "id prefix" | "partial read";
+
+/** Which elements a clash check looked at. It says nothing about rules or severities left out (`filtered_by`) or linked models (`linked_unread`). */
+export interface ClashCoverage {
+  /** Every element of this model was looked at. False: a total of 0 does not clear the model. */
+  readonly whole_model: boolean;
+  /** What held the check to part of the model. Absent for the whole model. */
+  readonly limited_by?: readonly ClashCoverageLimit[];
+  /** With "touched elements" or "ids": how many elements of this model the check started from. */
+  readonly elements?: number;
+  /** For a limited check: what was looked at, in plain words. */
+  readonly looked_at?: string;
+  /** For a limited check that found nothing: that its 0 does not clear the model. */
+  readonly note?: string;
+  /** For a limited check: how to run the same rules on the whole model. */
+  readonly whole_model_check?: string;
+}
+
 export interface ClashReport {
   /** With compare, counts before truncation. Details list new, then resolved, then retained findings. */
   readonly changes?: {
@@ -473,6 +519,8 @@ export interface ClashReport {
   };
   readonly warning?: string;
   readonly scope: ClashScope;
+  /** Whether the whole model was checked, and if not, what limited it. */
+  readonly coverage: ClashCoverage;
   readonly detail: ClashDetailLevel;
   /** Every finding that passes the filters, listed or not. */
   readonly total: number;
@@ -506,6 +554,7 @@ const IN_PER_MM = 1 / 25.4;
 
 function inches(m: Measure, what: string): number {
   if (m.kind !== "length") throw new Error(`${what} is a length; the value given is a ${m.kind}.`);
+  refuseExtraUnit(m, what);
   return measureIn(m, "mm") * IN_PER_MM;
 }
 
@@ -572,7 +621,7 @@ export function listCheckRules(model: Pick<ModelState, "elements">, spec: CheckR
 /** `ruleParams` as the session layer of rule settings: every rule named, every parameter declared and in range. */
 function sessionRuleParams(params: RawClashReportOptions["ruleParams"]): Record<string, { readonly params: Readonly<Record<string, RuleParamValue>> }> | undefined {
   if (params === undefined) return undefined;
-  const rules = new Map(activeLintRules().map((r) => [r.id, r]));
+  const rules = new Map([...activeLintRules(), ...REVIEWS_ON_REQUEST].map((r) => [r.id, r]));
   const out: Record<string, { readonly params: Readonly<Record<string, RuleParamValue>> }> = {};
   for (const [id, values] of Object.entries(params)) {
     const rule = rules.get(id);
@@ -627,7 +676,7 @@ export function clashRulesTurnedOff(model: ModelState, options: RawClashReportOp
   const config = readLintConfig({ ruleset, ...(options.skipRules ? { disabled_rules: [...options.skipRules] } : {}) });
   const types = allowedRules(options.types);
   const only = options.onlyRules ? new Set(options.onlyRules) : null;
-  return rulesTurnedOff(model, config, activeLintRules().filter((r) => (!types || types.has(r.id)) && (!only || only.has(r.id))));
+  return rulesTurnedOff(model, config, [...activeLintRules(), ...requestedReviews(types, options.onlyRules)].filter((r) => (!types || types.has(r.id)) && (!only || only.has(r.id))));
 }
 
 /** The rules behind some clash types: what a finding's `rule` can say. */
@@ -655,7 +704,7 @@ function typeOfRule(rule: Pick<RuleDef, "id" | "coordinationGroup">): ClashType 
 
 /** Kinds with no body, that size, place or type nothing with one: drawings, and records of what was asked or decided. */
 const BODILESS_KINDS: ReadonlySet<string> = new Set([
-  "view", "view_template", "sheet", "viewport", "tag", "dimension", "drawing_item",
+  "view", "view_template", "sheet", "sheet_set", "viewport", "tag", "dimension", "drawing_item",
   "determination", "question", "requirement_state", "observation", "issued_artifact",
 ]);
 
@@ -805,8 +854,9 @@ function* scopedClashSteps(
   const affected = new Map<string, Set<string>>();
   const partial = slice && !slice.complete && !slice.reads.all
     ? { holdsAll: (kind: string) => sliceHoldsAll(slice, kind) } : null;
+  const reviews = requestedReviews(rules, only);
   if (partial || (selected && !involving)) {
-    for (const rule of rulesFor([...activeLintRules(), ...reviewsNamed(only)], effectiveLintConfig(model, config))) {
+    for (const rule of rulesFor([...activeLintRules(), ...reviews], effectiveLintConfig(model, config))) {
       if ((rules && !rules.has(rule.id)) || (only && !only.includes(rule.id))) continue;
       if (partial && only) {
         const issue = rule.partialModelReadIssue?.(model, partial);
@@ -836,7 +886,6 @@ function* scopedClashSteps(
       }
     }
   }
-  const reviews = REVIEWS_ON_REQUEST.filter((rule) => rules ? rules.has(rule.id) : only?.includes(rule.id));
   const fixed = reviews.length ? [...activeLintRules().filter((rule) => !rules || rules.has(rule.id)), ...reviews] : null;
   const standing = trials?.at;
   const engine = standing?.engine ?? new LintEngine(fixed);
@@ -855,11 +904,16 @@ function* scopedClashSteps(
   if (reuse) reuse.last = engine;
   // A level or zone read can be complete for that area alone. A rule that reads the whole model must not take it for the whole.
   const coverage = { partial: !!options.partialModel || (!!slice && (!slice.complete || slice.areaOnly === true)) };
+  let edited: Set<string> | undefined;
   const raw = yield* engine.checkSteps({
     config, ...coverage,
     linkedGap: options.includeLinked === false && resolvedLinked.length > 0 ? "left_out" : slice?.linkedIncomplete || options.linkedUnread?.length ? "not_read" : null,
     linkedUnread: options.linkedUnread ?? slice?.linkedUnread ?? [],
-    ...(slice ? { readIssue: (el: BimElement) => arrivalReadIssue(slice, model, el) } : {}),
+    ...(slice ? {
+      readIssue: (el: BimElement) => arrivalReadIssue(slice, model, el),
+      // A script may have created and then deleted a note target in the same run.
+      readOrEdited: (id: string) => Object.hasOwn(slice.elements, id) || (edited ??= new Set(scoped)).has(id),
+    } : {}),
     ...(ids && ids.length > 0 ? { ids } : {}),
     ...(running ? { onlyRules: running } : {}),
   });
@@ -982,7 +1036,8 @@ function rulesNotChecked(model: ModelState, options: RawClashReportOptions, touc
   const allowed = allowedRules(options.types);
   const asked = askedElements(model, options, touchedIds);
   const config = readLintConfig({ ruleset: options.ruleset ?? (options.onlyRules ? "issue" : "coordination"), ...(options.skipRules ? { disabled_rules: [...options.skipRules] } : {}) });
-  return rulesFor([...activeLintRules(), ...reviewsNamed(options.onlyRules)], effectiveLintConfig(model, config)).flatMap((rule) => {
+  const reviews = requestedReviews(allowed, options.onlyRules);
+  return rulesFor([...activeLintRules(), ...reviews], effectiveLintConfig(model, config)).flatMap((rule) => {
     if ((allowed && !allowed.has(rule.id)) || (options.onlyRules && !options.onlyRules.includes(rule.id))) return [];
     if (unavailable.some((r) => r.rule === rule.id)) return [];
     const skipped = ruleNotChecked(rule, model, asked);
@@ -990,6 +1045,38 @@ function rulesNotChecked(model: ModelState, options: RawClashReportOptions, touc
     const type = typeOfRule(rule);
     return [{ ...(type ? { type } : {}), ...skipped }];
   });
+}
+
+/** Structural components checked only to an assumed default depth (e.g. a pad footing with no stated thickness): clearances below the assumed depth are not verified. */
+function assumedBodiesNotChecked(model: ModelState, options: RawClashReportOptions, touchedIds: readonly string[], unavailable: readonly RuleNotRun[]): ClashNotChecked | null {
+  const allowed = allowedRules(options.types);
+  const reviews = requestedReviews(allowed, options.onlyRules);
+  const candidates = ["clash-hard", STRUCTURAL_PART_RULE.id].filter(id =>
+    (!allowed || allowed.has(id)) && (!options.onlyRules || options.onlyRules.includes(id)) && !unavailable.some((r) => r.rule === id));
+  if (!candidates.length) return null;
+  const config = readLintConfig({ ruleset: options.ruleset ?? (options.onlyRules ? "issue" : "coordination"), ...(options.skipRules ? { disabled_rules: [...options.skipRules] } : {}) });
+  // Attribute the caveat once if both checks used the same assumed body.
+  const enabled = rulesFor([...activeLintRules(), ...reviews], effectiveLintConfig(model, config));
+  const rule = candidates.find(id => enabled.some(r => r.id === id));
+  if (!rule) return null;
+  const asked = askedElements(model, options, touchedIds);
+  const ids: string[] = [];
+  const reasons = new Set<string>();
+  for (const el of elementsOfKind(model.elements, "component")) {
+    if (!asked(el)) continue;
+    const assumed = componentAssumedBody(model.elements, el);
+    if (!assumed) continue;
+    ids.push(el.id);
+    reasons.add(assumed);
+  }
+  if (ids.length === 0) return null;
+  return {
+    type: rule === "clash-hard" ? "hard" : "structural_parts",
+    rule,
+    count: ids.length,
+    message: `checked with assumed dimensions (${[...reasons].join("; ")}): ${ids.length} structural component${ids.length === 1 ? " has" : "s have"} no stated thickness; clearances below the assumed depth are not verified`,
+    elementIds: ids.slice(0, 20),
+  };
 }
 
 /** Unavailable attachment checks do not rule out independent geometric findings on the same walls. */
@@ -1176,6 +1263,49 @@ function* placementSteps(before: ModelState, after: ModelState, touched: readonl
   };
 }
 
+/** The call that drops every limit but keeps the rules asked for. The same words fit a script and `bim_run_script`'s clashes option. */
+const WHOLE_MODEL_CHECK = 'Use scope: "all" without ids, a level or an id prefix. In a script (checks.clashReport), also set reads: { all: true } and run it without a level or zone.';
+
+function clashCoverage(model: ModelState, options: RawClashReportOptions, scoped: readonly string[], slice: ModelSlice | undefined): ClashCoverage {
+  const limits: ClashCoverageLimit[] = [];
+  const looked: string[] = [];
+  const present = (ids: readonly string[]) => new Set(ids.filter((id) => Object.hasOwn(model.elements, id) && !!model.elements[id])).size;
+  const givenIds = options.ids && options.ids.length > 0 ? options.ids : undefined;
+  let elements: number | undefined;
+  if (givenIds) {
+    elements = present(givenIds);
+    limits.push("ids");
+    looked.push(elements === 0 ? "nothing, because this model has none of the ids given" : `${elements} given ${elements === 1 ? "element" : "elements"} and what they meet`);
+  } else if (options.scope === "touched") {
+    elements = present(scoped);
+    limits.push("touched elements");
+    // A deleted element is touched too, and what it leaves behind is still checked.
+    looked.push(scoped.length === 0 ? "nothing, because no element was edited" : elements === 0 ? "what was next to the deleted elements" : `${elements} edited ${elements === 1 ? "element" : "elements"} and what they meet`);
+  }
+  if (options.level !== undefined) {
+    limits.push("level");
+    looked.push(`findings on level ${JSON.stringify(options.level)}`);
+  }
+  if (options.idPrefix !== undefined) {
+    limits.push("id prefix");
+    looked.push(`findings on ids starting with ${JSON.stringify(options.idPrefix)}`);
+  }
+  if (options.partialModel || (slice && (!slice.complete || slice.areaOnly))) {
+    limits.push("partial read");
+    looked.push("only the part of the model that was read");
+  }
+  if (limits.length === 0) return { whole_model: true };
+  return { whole_model: false, limited_by: limits, ...(elements === undefined ? {} : { elements }), looked_at: looked.join("; "), whole_model_check: WHOLE_MODEL_CHECK };
+}
+
+const LIMITED_ZERO = "This 0 does not clear the model.";
+
+/** Words for a 0 that covers only part of the model; undefined when something was found or everything was checked. */
+function limitedZeroWords(coverage: ClashCoverage, total: number): string | undefined {
+  if (coverage.whole_model || total > 0) return undefined;
+  return `${LIMITED_ZERO} The check looked at ${coverage.looked_at}. ${coverage.whole_model_check}`;
+}
+
 function clashSummary(
   model: ModelState, options: RawClashReportOptions, all: readonly Finding[], scoped: readonly string[],
   reach: ReturnType<typeof touchedScopeOf>, input?: ModelSlice | ModelState, linkedSources?: readonly LinkedSurfaceSource[],
@@ -1206,6 +1336,8 @@ function clashSummary(
     : limitedHostRead || (scope === "all" && options.level)
       ? "This report is limited to a level or zone. Remove the level and zone filters to check the whole model."
       : undefined;
+  const looked = clashCoverage(model, options, scoped, slice);
+  const coverage: ClashCoverage = looked.whole_model || all.length > 0 ? looked : { ...looked, note: LIMITED_ZERO };
   const capped = options.maxFindings !== undefined && options.maxFindings > MAX_CLASH_FINDINGS && all.length > MAX_CLASH_FINDINGS
     ? `maxFindings is held to ${MAX_CLASH_FINDINGS}; total counts all ${all.length}. Read the rest with offset, or narrow with types, level, ids or onlyRules.`
     : undefined;
@@ -1226,14 +1358,15 @@ function clashSummary(
     : undefined;
   const notFound = givenIds?.filter((id) => !Object.hasOwn(model.elements, id) || !model.elements[id]) ?? [];
   const junctions = options.types?.includes("junctions") ? junctionsNotChecked(model, options, scoped) : null;
-  const notChecked = [...(junctions ? [junctions] : []), ...rulesNotChecked(model, options, scoped, unavailable)];
+  const assumedBodies = assumedBodiesNotChecked(model, options, scoped, unavailable);
+  const notChecked = [...(junctions ? [junctions] : []), ...rulesNotChecked(model, options, scoped, unavailable), ...(assumedBodies ? [assumedBodies] : [])];
   const notRun = namedNotRun(options, unavailable);
   const report = {
     ...(turnedOff.length > 0 ? { turned_off: turnedOff } : {}),
     ...(notRun.length > 0 ? { not_run: notRun } : {}),
     ...(notChecked.length > 0 ? { not_checked: notChecked } : {}),
     ...(changes ? { changes } : {}),
-    scope, detail, total: all.length, ...(filters.length > 0 ? { filtered_by: filters } : {}),
+    scope, coverage, detail, total: all.length, ...(filters.length > 0 ? { filtered_by: filters } : {}),
     include_linked: effectiveIncludeLinked, linked_models: linkedModels,
     ...(unread.length > 0 ? { linked_unread: unread } : {}),
     by_severity: bySeverity, by_rule: byRule,
@@ -1329,7 +1462,8 @@ function compareMergeClashes(
   const loaded = sources.filter(source => source.elements.length);
   const linkedUnread = links?.linkedUnread ?? [];
   const unloadedModelIds = sources.filter(s => !s.elements.length).map(s => s.modelId).sort();
-  const incomplete = links?.linkedIncomplete || linkedUnread.length > 0 || unloadedModelIds.length > 0;
+  const incomplete = links?.linkedIncomplete || linkedUnread.length > 0 || unloadedModelIds.length > 0 ||
+    sources.some(s => s.partlyRead);
   const ids = merged.writes.map(write => write.elementId);
   const reuse: ClashIndexReuse = { changedIds: new Set(ids) };
   // A type write reshapes its instances. Compare the same affected subjects on both sides.
@@ -1568,13 +1702,15 @@ export interface SurfaceContactsSpec {
 export type SurfaceContactsResult = ReturnType<typeof referenceSurfaceContacts>;
 
 function contactPointMm(p: Point3Spec) {
-  if (p?.x?.kind !== "length" || p.y?.kind !== "length" || p.z?.kind !== "length") {
+  const [x, y, z] = [p?.x, p?.y, p?.z];
+  if (x?.kind !== "length" || y?.kind !== "length" || z?.kind !== "length") {
     throw new ScriptBuildError("Give x, y and z as lengths in checks.surfaceContacts.");
   }
-  return { x: measureIn(p.x, "mm"), y: measureIn(p.y, "mm"), z: measureIn(p.z, "mm") };
+  for (const [axis, length] of Object.entries({ x, y, z })) refuseExtraUnit(length, `checks.surfaceContacts ${axis}`);
+  return { x: measureIn(x, "mm"), y: measureIn(y, "mm"), z: measureIn(z, "mm") };
 }
 
-export type { DriveSegmentSpec, JointPathCheckSpec, MoveCheckSpec, ObstacleSpec, SlideCheckSpec, TurnCheckSpec, UseCheckSpec, VehicleCheckSpec, VehiclePieceSpec } from "./kit-move";
+export type { DriveSegmentSpec, JointPathCheckSpec, MoveCheckSpec, MoveSequenceSpec, MoveStepSpec, ObstacleSpec, SlideCheckSpec, TurnCheckSpec, UseCheckSpec, VehicleCheckSpec, VehiclePieceSpec, TimedVehicleSpec, TimedVehiclePairSpec, TimedVehiclePairCheck } from "./kit-move";
 
 /** `checks.riskReport`: which findings to count, how to bucket them, and where to look. */
 export interface RiskReportSpec extends Omit<RiskReportOptions, "changes"> {
@@ -1678,6 +1814,12 @@ export function runClashCheck(ctx: ScriptContext, spec: ClashCheckSpec, checked?
         ctx.report("Clash check scope", PARTIAL_CLASH_WARNING);
         seen.add("partial-clashes");
       }
+      // A list can't carry its coverage, so an empty one that covers only the edits says so, once.
+      const limitedZero = raw.scope === "touched" && !checked && (!slice || slice.complete) ? limitedZeroWords(clashCoverage(model, raw, reach?.ids ?? touchedIds, slice), all.length) : undefined;
+      if (limitedZero && !seen.has("limited-zero-clashes")) {
+        ctx.report("Clash check scope", limitedZero);
+        seen.add("limited-zero-clashes");
+      }
       // A later check can cover other rules, or a model or setting changed earlier in this script.
       const reportNew = (label: string, entries: readonly (RuleTurnedOff | RuleNotRun)[]) => {
         const added = entries.filter((entry) => !seen.has(JSON.stringify(entry)));
@@ -1691,15 +1833,93 @@ export function runClashCheck(ctx: ScriptContext, spec: ClashCheckSpec, checked?
   });
 }
 
+/** `checks.clearanceEvidence`'s input (#2316). */
+export interface ClearanceEvidenceSpec {
+  /** The two elements, by id: two ducts, a duct and a slab, a pipe and a beam. */
+  readonly first: string;
+  readonly second: string;
+  /** The clearance between services the check would hold the pair to (default 1 in.). */
+  readonly softClearance?: Measure;
+  /** The clearance to architecture and structure (default 2 in.). */
+  readonly structureClearance?: Measure;
+}
+
+const CLEARANCE_EVIDENCE_OPTIONS = knownOptionKeys<ClearanceEvidenceSpec>({ first: true, second: true, softClearance: true, structureClearance: true });
+
+/** What one body of the pair was measured on (see `ClearanceEvidence.status`). */
+export interface ClearanceEvidenceBody {
+  readonly id: string;
+  readonly name: string;
+  /** "structure" (architecture, structure, roofs) or "service"; null when the body was not read. */
+  readonly role: "structure" | "service" | null;
+  /** exact: its solids are its surface. sampled: a round or oval section measured on corners on its curve. mesh: hulls of an imported mesh. envelope: an envelope round its lofts, which the real part stands inside. box: only its box. unread: not worked out. none: no body the check measures. */
+  readonly read: "exact" | "sampled" | "mesh" | "envelope" | "box" | "unread" | "none";
+  /** With `sampled`: how far its real surface can stand outside the corners. */
+  readonly facet?: Measure;
+}
+
+/** The numbers behind one pair's clearance. It tests nothing: compare `least` with `clearance` yourself. */
+export interface ClearanceEvidence {
+  readonly status: ClearanceEvidenceStatus;
+  readonly first: ClearanceEvidenceBody;
+  readonly second: ClearanceEvidenceBody;
+  /** The clearance the soft clash check holds this pair to; null when it was not measured. */
+  readonly clearance: Measure | null;
+  /** measured: the gap on the solids, the most the real gap can be. broad_phase_only: the gap between boxes or envelopes, the least it can be. */
+  readonly gap?: Measure;
+  /** measured: the least the real gap can be; equal to `gap` when both bodies are exact. */
+  readonly least?: Measure;
+  /** measured: how deep the solids overlap, when they do. */
+  readonly overlap?: Measure;
+  readonly note: string;
+}
+
+const evidenceLength = (mm: number): Measure => measure("length", mm, "mm");
+
+/** A clearance given as a length measure only, like `units.in(1)`: no bare number, no second unit label to misread. */
+function clearanceOptionMm(value: Measure | undefined, name: "softClearance" | "structureClearance"): number | undefined {
+  if (value === undefined) return undefined;
+  const what = `checks.clearanceEvidence: ${name}`;
+  if (!value || typeof value !== "object" || (value as { kind?: unknown }).kind !== "length") throw new ScriptBuildError(`${what} must be a length, like units.in(1).`);
+  let mm: number;
+  try {
+    mm = lengthOptionIn(value, "mm", what);
+  } catch (e) {
+    throw new ScriptBuildError(e instanceof Error ? e.message : String(e));
+  }
+  if (!(mm >= 0)) throw new ScriptBuildError(`${what} must be a length of 0 or more.`);
+  return mm;
+}
+
+function evidenceOf(e: LintClearanceEvidence): ClearanceEvidence {
+  const body = (b: LintClearanceEvidence["first"]): ClearanceEvidenceBody => {
+    const { facetMm, ...rest } = b;
+    return { ...rest, ...(facetMm !== undefined ? { facet: evidenceLength(facetMm) } : {}) };
+  };
+  return {
+    status: e.status,
+    first: body(e.first),
+    second: body(e.second),
+    clearance: e.clearanceMm === null ? null : evidenceLength(e.clearanceMm),
+    ...(e.gapMm !== undefined ? { gap: evidenceLength(e.gapMm) } : {}),
+    ...(e.leastMm !== undefined ? { least: evidenceLength(e.leastMm) } : {}),
+    ...(e.overlapMm !== undefined ? { overlap: evidenceLength(e.overlapMm) } : {}),
+    note: e.note,
+  };
+}
+
 export const checks = {
+  blindShade,
   /** Fire evidence for a handoff, one row per assembly. Read-only; never a pass. */
   assemblyFireEvidence,
   steerSlew,
   heldTrack,
+  vehicleSteer,
   articulatedYard,
   loadedHandover,
   scissorLift,
   momentBalance,
+  timedVehiclePair,
   drivenMotion,
   trailerHitch,
   move,
@@ -1746,6 +1966,16 @@ export const checks = {
   },
   /** Compare a saved room or explicit zone with the named finish areas, before any script edits. */
   floorFinishCoverage,
+  /** Validate floor-finish coverage on the proposed final working model (union of selected finishes in the relevant phase). */
+  validateFloorFinishCoverage,
+  /** Configure or update an opted-in server-side floor-finish coverage guard target on the model. */
+  configureFloorFinishCoverage,
+  /** Remove an opted-in server-side floor-finish coverage guard target from the model. */
+  removeFloorFinishCoverage,
+  /** Attach an explicit exclusion confirmation bound to a preview digest onto the emitted edit batch. */
+  confirmFloorFinishExclusion,
+  /** List opted-in floor-finish coverage targets configured on the model. */
+  floorFinishCoverageTargets,
   /** Measure gaps along the explicitly selected eave of a saved roof. */
   gutterCoverage(ctx: ScriptContext, spec: GutterCoverageSpec): GutterCoverage {
     if (spec) {
@@ -1764,10 +1994,11 @@ export const checks = {
     });
   },
   /**
-   * What runs inside a wall, behind its face, or in a box: every pipe, duct, conduit, fitting and service part whose body
+   * What runs inside a wall, a floor, a ceiling's space, or a box: every pipe, duct, conduit, fitting and service part whose body
    * passes through the zone (or comes within `margin`, default 1 in.), nearest the face first, with its system, what it
    * carries, its size, its depth from the face and the panel circuit it is on. Give `{ opening }` to list what a planned
-   * wall opening in the same script would cut. Read only, from the model: it never says a circuit is off. Needs `reads: { all: true }`.
+   * wall opening in the same script would cut, `{ floor, openingAt }` for an opening in a floor. Read only, from the model:
+   * it never says a circuit is off. Needs `reads: { all: true }`.
    */
   servicesIn,
   /** Check a selected insulation proxy against one solid, without inferring material or intent. */
@@ -1838,8 +2069,9 @@ export const checks = {
   /**
    * A fall-hazard design review: unguarded slab and roof edges and openings where the drop is more
    * than `minDrop` and nothing modelled reaches `guardHeight`, with parts near each run. Both are
-   * the person's to supply. Uses the guard rule's edge scan. Needs `reads: { all: true }`. Not a
-   * code compliance check or a safety certification.
+   * the person's to supply. Uses the guard rule's edge scan. With construction stages, each run
+   * and opening says whether it is open in the finished model or only until a later stage guards
+   * it (`timing`). Needs `reads: { all: true }`. Not a code compliance check or a safety certification.
    */
   fallHazards(ctx: ScriptContext, spec: FallHazardsSpec): FallHazardReport {
     assertFallHazardsSpec(spec);
@@ -1896,6 +2128,35 @@ export const checks = {
   /** Every matching finding (worst first): rule, elements, location and fix hint. Routed services are checked against native roof solids, including slopes. Supports filtering by `types`, `minSeverity`, `scope`, tolerances, `maxFindings`, and `onlyRules` (run the named rules and no others). */
   clashes(ctx: ScriptContext, spec: ClashCheckSpec = {}): readonly Finding[] {
     return runClashCheck(ctx, spec);
+  },
+  /**
+   * The numbers behind one pair's clearance (#2316), read the way the soft clash check reads it: what each body was
+   * measured on, the clearance the check holds the pair to, and the gap. `status`: `measured` on both bodies' solids;
+   * `broad_phase_only` when a body is known only by its box or by an envelope round its lofts (`gap` is then to that,
+   * the least the real gap can be); `unread` when a body's solid could not be worked out (not clear); `unsupported`
+   * when the check does not measure the pair (the same element, pieces joined end to end, phases that never stand
+   * together, an analytical stand-in, or an element with no body). A slab cut into pieces is measured as one slab.
+   * Give a clearance as a length, like `units.in(1)`. A round or oval section is measured on corners on its curve, so `least` can be under `gap`: the
+   * real gap is between them. It tests no clearance and changes nothing. Needs `reads: { all: true }`.
+   */
+  clearanceEvidence(ctx: ScriptContext, spec: ClearanceEvidenceSpec): ClearanceEvidence {
+    if (Array.isArray(ctx) || !spec || typeof spec !== "object") throw new ScriptBuildError("checks.clearanceEvidence(ctx, spec) takes your script's ctx, then { first, second }.");
+    assertKnownOptions(spec, CLEARANCE_EVIDENCE_OPTIONS, "checks.clearanceEvidence");
+    for (const key of ["first", "second"] as const) {
+      if (typeof spec[key] !== "string" || !spec[key].trim()) throw new ScriptBuildError(`checks.clearanceEvidence needs ${key}: an element id.`);
+    }
+    const softClearanceMm = clearanceOptionMm(spec.softClearance, "softClearance");
+    const structureClearanceMm = clearanceOptionMm(spec.structureClearance, "structureClearance");
+    return onCompleteWorking(ctx, "checks.clearanceEvidence", (model) => {
+      for (const id of [spec.first, spec.second]) {
+        const el = model.elements[id];
+        if (!el || (el as { deleted?: boolean }).deleted) throw new ScriptBuildError(`checks.clearanceEvidence: no element ${id} in this model.`);
+      }
+      return evidenceOf(lintClearanceEvidence(model.elements, spec.first, spec.second, {
+        ...(softClearanceMm !== undefined ? { softClearanceMm } : {}),
+        ...(structureClearanceMm !== undefined ? { structureClearanceMm } : {}),
+      }));
+    });
   },
   /**
    * Beams, pipes, ducts, fittings, accessories, parts and floor-standing components in a door's clear floor: its leaf swing
@@ -2201,5 +2462,31 @@ export const checks = {
       if (error instanceof TypeError) throw new Error(`checks.compareRegisters: ${error.message}`);
       throw error;
     }
+  },
+  /**
+   * Save an ordered 3D straight-line move sequence on a placed part (what moves,
+   * optional payload dimensions, ordered 3D moves, elements temporarily removed
+   * per step, and optional destination). Later edits automatically recheck the
+   * swept volume via the `saved-operation-blocked` lint rule.
+   */
+  saveOperation(ctx: ScriptContext, spec: SaveOperationSpec): SavedOperationSummary {
+    return saveOperation(ctx, spec);
+  },
+  /** Remove a saved operation by id from a placed part. */
+  removeOperation(ctx: ScriptContext, partId: string, operationId: string): void {
+    removeOperation(ctx, partId, operationId);
+  },
+  /** List all saved operations stored in the model, or on one placed part. */
+  listOperations(ctx: ScriptContext, partId?: string): readonly SavedOperationEntry[] {
+    return listOperations(ctx, partId);
+  },
+  /**
+   * Evaluate saved operations against the current model using continuous 3D
+   * swept-volume collision checks along every step. Reports `clear`, `blocked`
+   * (with step number, blocking elements, and contact interval), or `unchecked`
+   * when any referenced element or required geometry is missing or unavailable.
+   */
+  checkOperations(ctx: ScriptContext, spec: CheckOperationsSpec = {}): SavedOperationsReport {
+    return checkOperations(ctx, spec);
   },
 };

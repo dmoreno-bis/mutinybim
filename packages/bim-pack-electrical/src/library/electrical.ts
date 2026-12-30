@@ -1,5 +1,6 @@
 import { STARTER_WALL_BOX_GEOMETRY, STARTER_WALL_BOX_PARAMS } from "@permitzip/bim-kernel";
 import type { ClearanceZone, Dim, ParamDef, PartConnector, PartPrimitive, PartTypeDefinition, SymbolPrimitive, LibraryEntry } from "@permitzip/bim-kernel";
+import { sourcePortTypes } from "./source-ports";
 import { DISCONNECT_STOCK } from "./disconnect-stock";
 import { ELECTRICAL_MATERIAL } from "../materials";
 import { dedicatedSpaceZone } from "../calc/working-space";
@@ -185,6 +186,12 @@ function equipmentConnections(version: string, revision: 1 | 2): LibraryEntry[] 
 }
 
 export function electricalStarterTypes(version: string): LibraryEntry[] {
+  const starters = originalStarters(version);
+  const current = sourcePortTypes(starters);
+  return [...starters.filter(t => !current.replaced.has(t.id)), ...current.entries];
+}
+
+function originalStarters(version: string): LibraryEntry[] {
   const SWITCH: LibraryEntry = {
     id: "builtin:switch-single-pole@1",
     definition: {
@@ -420,7 +427,9 @@ function makeupAirUnit(version: string): LibraryEntry {
 export function supersededElectricalStarterTypes(version: string): LibraryEntry[] {
   const original = cabinetV1Types(version);
   const stacks = distributionTypes(version, 1).filter(t => t.id.startsWith("builtin:meter-stack-"));
-  return [makeupAirUnitV1(version), ...original, ...original.map((t) => mountedCabinet(t, 2)), ...equipmentConnections(version, 1), ...stacks];
+  const previous = originalStarters(version);
+  const { replaced } = sourcePortTypes(previous);
+  return [makeupAirUnitV1(version), ...original, ...original.map((t) => mountedCabinet(t, 2)), ...equipmentConnections(version, 1), ...stacks, ...previous.filter(t => replaced.has(t.id))];
 }
 
 const choice = (name: string, label: string, choices: string[]): ParamDef => ({ name, label, kind: "choice", choices });
@@ -618,22 +627,23 @@ function distributionTypes(version: string, stackRevision: 1 | 2 = 2): LibraryEn
     },
   });
 
-  const disconnectSymbol = (fused: boolean): SymbolPrimitive[] => [
-    // ANSI/NECA 100 wall-mounted safety disconnect switch: wall face sits on y = 0, box projects into room (+y).
-    // Thin wall-side mounting bar clearly indicates wall orientation on all 4 sides without obscuring upright DS/DF text.
-    { kind: "rect", center: [0, 2.0], size: [5.4, 4.0], fill: "mask", pen: "medium", units: "paper" },
-    { kind: "rect", center: [0, 0.35], size: [5.4, 0.7], fill: "solid", pen: "medium", units: "paper" },
-    ...(fused
-      ? [{ kind: "line" as const, from: [-2.7, 0.7] as [number, number], to: [-1.7, 1.7] as [number, number], pen: "thin" as const, units: "paper" as const }]
-      : []),
-    { kind: "text", at: [0, 2.35], text: fused ? "DF" : "DS", heightMm: 1.75, units: "paper" },
-  ];
+  // The handle points into the room (+Y). Keep it in the same paper frame as
+  // the switch so wall rotation, circuit endpoints and live legends agree.
+  const disconnectSymbol = (fused: boolean): SymbolPrimitive[] => {
+    const symbol: SymbolPrimitive[] = [
+      { kind: "rect", center: [0, 1.5], size: [1.8, 1.8], fill: "mask", pen: "medium", units: "paper" },
+      { kind: "line", from: [0.9, 1.5], to: [1.44, 1.5], pen: "medium", units: "paper" },
+      { kind: "line", from: [1.44, 1.5], to: [1.44, 3.3], pen: "medium", units: "paper" },
+    ];
+    if (fused) symbol.push({ kind: "line", from: [-0.9, 0.6], to: [0.9, 2.4], pen: "thin", units: "paper" });
+    return symbol;
+  };
 
   const disconnect = ({ id, voltage, fused, amps, fuseA, enclosure }: typeof DISCONNECT_STOCK[number]): LibraryEntry => ({
     id,
     definition: {
       familyName: fused ? "Disconnect switch, fused" : "Disconnect switch, non-fused",
-      typeName: `${amps}A 600V 3P${fused ? `, ${fuseA}A fuses` : ""}, ${enclosure}${voltage === 208 ? ", 208Y/120V system" : ""}`,
+      typeName: `${amps}A 600V 3P${fused ? `, ${fuseA}A fuses` : ""}, ${enclosure}${voltage === 208 ? ", 208Y/120V system" : voltage === 400 ? ", 400Y/230V system" : ""}`,
       category: "electrical_equipment",
       typeParams: [length("width", "Width"), length("height", "Height"), length("depth", "Depth"), num("bus_rating", "Switch rating", "a"), num("voltage", "System voltage", "v"), choice("phases", "Phases", ["1", "3"]), choice("enclosure", "Enclosure", ["NEMA 1", "NEMA 3R", "NEMA 4X"]), ...(fused ? [num("fuse_rating", "Fuses", "a")] : [])],
       typeValues: { width: 8 * IN, height: 14 * IN, depth: 5 * IN, bus_rating: amps, voltage, phases: "3", enclosure, ...(fused && fuseA !== null ? { fuse_rating: fuseA } : {}) },
@@ -726,6 +736,7 @@ function distributionTypes(version: string, stackRevision: 1 | 2 = 2): LibraryEn
   return [
     panel("builtin:panelboard-225-mcb@1", "Panelboard, surface", "225A 208Y/120V 42 circuit, main breaker", 208, "3", 42, 225, "225A MCB", [20, 60, 5.75]),
     panel("builtin:panelboard-225-480-mcb@1", "Panelboard, surface", "225A 480Y/277V 42 circuit, main breaker", 480, "3", 42, 225, "225A MCB", [20, 60, 5.75]),
+    panel("builtin:panelboard-250-400-mcb@1", "Panelboard, surface", "250A 400Y/230V 36 circuit, main breaker", 400, "3", 36, 250, "250A MCB", [20, 60, 5.75]),
     panel("builtin:panelboard-125-208-1ph@1", "Panelboard, load center", "125A 120/208V 1-phase 3-wire 30 circuit, main breaker", 208, "1", 30, 125, "125A MCB", [14.25, 30, 4]),
     SWBD_SECTIONS,
     meterStack(4, 400, [18, 64, 8]),
