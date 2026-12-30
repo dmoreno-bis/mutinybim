@@ -225,7 +225,7 @@ export function lightingControlsDiagramGraph(elements: Elements, hints: DiagramH
       name: z.label,
       lines: [
         { text: `${z.label} — ${z.room.toUpperCase()}`, bold: true },
-        { text: PROTOCOL_LABELS[z.protocol] ?? z.protocol.toUpperCase() },
+        { text: z.isEmergencyOnly ? "CONSTANT HOT" : PROTOCOL_LABELS[z.protocol] ?? z.protocol.toUpperCase() },
         { text: `CTRL: ${ctrlText}` },
         { text: `LOAD: ${loadText}` },
       ],
@@ -377,7 +377,7 @@ export function layoutLightingControlsDiagram(input: DiagramGraphLayoutInput): D
     const cx = x + COL_W / 2;
     const nodeId = `zone:${z.key}`;
     const startIdx = items.length;
-    const dashedCtrl = z.protocol !== "line_voltage" || z.controllers.length > 0;
+    const dashedCtrl = !z.isEmergencyOnly && (z.protocol !== "line_voltage" || z.controllers.length > 0);
 
     // Individual branch home run from dedicated breaker terminal on panel bus down to zone card
     const tapX = zoneTapX.get(idx) ?? cx;
@@ -467,7 +467,7 @@ export function layoutLightingControlsDiagram(input: DiagramGraphLayoutInput): D
   const legendLines: OneLineTextLine[] = [
     { text: "LEGEND: SOLID = BRANCH POWER FEED" },
     { text: "DASHED = SWITCH LEG / CONTROL WIRING" },
-    { text: `PROTOCOLS: ${[...new Set(zones.map((z) => PROTOCOL_WIRE_LABELS[z.protocol] ?? z.protocol.toUpperCase()))].join("  |  ")}` },
+    { text: `PROTOCOLS: ${[...new Set(zones.map((z) => z.isEmergencyOnly ? "CONSTANT HOT" : PROTOCOL_WIRE_LABELS[z.protocol] ?? z.protocol.toUpperCase()))].join("  |  ")}` },
   ];
   const legendW = Math.max(totalW, oneLineTextWidth(legendLines) + 8);
   items.push(textBox("legend", originX, legendY, legendW, legendLines, "left"));

@@ -9,7 +9,7 @@
  * corner per line against what is already drawn, step a parallel run beside
  * another instead of on top of it, and keep the home-run tag clear of text.
  */
-import { lightingControlsDiagramGraph } from "../src/diagrams/controls-diagram";
+import { layoutLightingControlsDiagram, lightingControlsDiagramGraph } from "../src/diagrams/controls-diagram";
 import { builtinFormTemplate, diagramHintsSchema, evaluateFormSchedule, builtinPartType, drawPartSymbol, type PartLabelBox, visiblePlanParts, withUpgradePolicy, type ModelState, type PartInstance, type Primitive, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
 import { circuitGraphicsSchema, circuitJoinNear, circuitJoinsOnPaper, circuitSwitchLegLabelsOnPaper, layoutCircuitGraphics, deriveCircuitGraphics, drawCircuitGraphics, type CircuitGraphic, type CircuitGraphicsProps } from "../src/annotation/circuit-graphics";
 import { Building, TYPES } from "../../bim-kernel/__tests__/fixtures/electrical-building";
@@ -429,6 +429,27 @@ describe("power and switched lighting on the same plan", () => {
     const zones = diagram.roots.flatMap(r => r.children);
     expect(zones.find(z => z.service === "emergency")?.lines).toContainEqual({ text: "LOAD: f2" });
     expect(zones.find(z => z.elementId === "sw")?.lines).toContainEqual({ text: "LOAD: f1" });
+  });
+
+  it("draws a solid emergency feed even when the fixture retains a wireless control protocol", () => {
+    const m = keypadPlan();
+    const part = m.elements.f2;
+    if (part?.kind !== "part") throw new Error("missing fixture");
+    m.elements.f2 = { ...part, values: { ...part.values, "electrical.control_emergency_mode": "unswitched", "electrical.control_type": "wireless" } };
+    const hints = diagramHintsSchema.parse({});
+    const graph = lightingControlsDiagramGraph(m.elements, hints);
+    const drawing = layoutLightingControlsDiagram({ elements: m.elements, graph, hints, roots: graph.roots });
+    const emergency = graph.roots.flatMap(root => root.children).find(zone => zone.service === "emergency");
+    if (!emergency) throw new Error("missing emergency feed");
+    const drops = drawing.items.flatMap(item => item.shape === "line" && item.nodeId === emergency.id ? [item] : []);
+    expect(drops.length).toBeGreaterThan(0);
+    expect(drops.some(drop => drop.dashed)).toBe(false);
+    expect(drawing.items.some(item => item.shape === "line" && item.nodeId !== emergency.id && item.dashed)).toBe(true);
+    expect(emergency.lines).toContainEqual({ text: "CONSTANT HOT" });
+    const legend = drawing.items.flatMap(item => item.shape === "text" && item.nodeId === "legend" ? item.lines.map(line => line.text) : []).join(" ");
+    expect(legend).toContain("CONSTANT HOT");
+    expect(legend).toContain("LOW-VOLT CAT5 / 24V");
+    expect(legend).not.toContain("RF WIRELESS LINK");
   });
 
   it("counts custom controls as controllers in both lighting forms and diagrams", () => {
