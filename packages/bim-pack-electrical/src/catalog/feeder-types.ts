@@ -21,7 +21,10 @@ const conductorSchema = z.object({
   /** Explicit phase-only inventory. A blank neutral size alone is inconclusive. */
   neutralCount: z.literal(0).optional(),
   groundSize: key(12).optional(),
+  groundRole: z.enum(["egc", "ssbj"]).optional(),
   material: z.enum(CONDUCTOR_MATERIALS),
+}).refine(c => !c.groundRole || !!c.groundSize, {
+  path: ["groundRole"], message: "A conductor role requires a ground size.",
 });
 
 const raceway = z.object({
@@ -73,7 +76,7 @@ const wire = (size: string) => (/^\d+$/.test(size) && Number(size) >= 250 ? `${s
 /** Conductors as a feeder schedule prints them: "(2) sets of 4-#350, 1-#2 EGC Cu THHN". `hots` is how many hot conductors (poles). */
 export function conductorText(c: ConductorSet, hots: number, insulation?: string): string {
   const neutral = c.neutralSize ? `, 1-${wire(c.neutralSize)} N` : "";
-  const ground = c.groundSize ? `, 1-${wire(c.groundSize)} EGC` : "";
+  const ground = c.groundSize ? `, 1-${wire(c.groundSize)} ${c.groundRole === "ssbj" ? "SSBJ" : "EGC"}` : "";
   return `${c.sets > 1 ? `(${c.sets}) sets of ` : ""}${hots}-${wire(c.phaseSize)}${neutral}${ground} ${c.material === "cu" ? "Cu" : "Al"}${insulation ? ` ${insulation}` : ""}`;
 }
 

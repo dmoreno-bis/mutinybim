@@ -47,6 +47,8 @@ export interface ConductorSet {
   readonly phaseSize: string;
   readonly neutralSize?: string;
   readonly groundSize?: string;
+  /** Explicit role for a sized conductor in a feeder type. Absent preserves legacy labels. */
+  readonly groundRole?: "egc" | "ssbj";
   readonly material: ConductorMaterial;
 }
 

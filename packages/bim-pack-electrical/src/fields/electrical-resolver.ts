@@ -177,6 +177,10 @@ function enclosureText(v: FieldScalar): string {
   return /^NEMA/.test(t) ? t.replace(/^NEMA\s*/, "NEMA ") : `NEMA ${t.replace(/^TYPE\s*/, "")}`;
 }
 
+function groundLabel(c: ConductorSet): string {
+  return c.groundRole?.toUpperCase() ?? "G";
+}
+
 /** Conductors as a schedule writes them: "3#10, #10 G", "2 sets of 4#250, #2 G". Material prints in its own column. */
 export function scheduleConductorText(c: ConductorSet, hots: number, neutral: boolean, bracketed = false): string {
   const sets = Math.max(1, c.sets);
@@ -185,7 +189,7 @@ export function scheduleConductorText(c: ConductorSet, hots: number, neutral: bo
   const count = Math.max(1, hots) + (n && n === phase ? 1 : 0);
   const parts = [`${count}#${phase}`];
   if (n && n !== phase) parts.push(`#${n} N`);
-  if (c.groundSize) parts.push(`#${parseConductorSize(c.groundSize) ?? c.groundSize} G`);
+  if (c.groundSize) parts.push(`#${parseConductorSize(c.groundSize) ?? c.groundSize} ${groundLabel(c)}`);
   const group = parts.join(", ");
   return `${sets > 1 ? `${sets} sets of ` : ""}${bracketed ? `[${group}]` : group}`;
 }
@@ -198,7 +202,7 @@ export function printedConductors(c: ConductorSet, poles: number): string {
 /** Conductors as the one-line writes them, material included: "4#4/0 CU, 1#4 G", "(2) SETS 4#250 AL…". */
 export function oneLineConductorText(c: ConductorSet, hots: number): string {
   const phase = `${hots + (c.neutralSize ? 1 : 0)}#${c.phaseSize} ${c.material.toUpperCase()}`;
-  const ground = c.groundSize ? `, 1#${c.groundSize} G` : "";
+  const ground = c.groundSize ? `, 1#${c.groundSize} ${groundLabel(c)}` : "";
   return `${c.sets > 1 ? `(${c.sets}) SETS ` : ""}${phase}${c.neutralSize && c.neutralSize !== c.phaseSize ? ` (N #${c.neutralSize})` : ""}${ground}`;
 }
 
