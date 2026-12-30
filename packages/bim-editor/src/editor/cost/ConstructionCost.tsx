@@ -2,22 +2,21 @@
 'use client'
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import { Calculator } from 'lucide-react'
-import { constructionAllowances, constructionCostSummary, designMetrics, type ModelState } from '@permitzip/bim-kernel'
+import { CircleAlert } from 'lucide-react'
+import { constructionAllowances, constructionCostSummary, designMetrics } from '@permitzip/bim-kernel'
 import { convert } from '@permitzip/bim-units'
 import { meetingEstimate, type MeetingEstimate } from '@permitzip/bim-sync/meetings'
-import { NativeSelect } from '@permitzip/bim-ui'
+import { Button, NativeSelect } from '@permitzip/bim-ui'
 import { useEditorHost } from '@permitzip/bim-editor/host'
 import { priceBooksApiFrom } from '../../contracts/bim/cost-source/client'
 import { priceWithBook } from '../../contracts/bim/cost-source/cost-source'
 import type { PriceBookSummary, ReadablePriceBook } from '../../contracts/bim/cost-source/types'
-import { Button } from '../../ui/button'
 import { Input } from '../../ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover'
-import { ModelFromStore } from '../state/model-from-store'
-import type { ModelStore } from '../model-store'
+import { useModelSelector } from '../use-model-selector'
+import { selectModel, type ModelStore } from '../model-store'
 import type { MeetRoom } from '../meet/room'
-import { CostCard } from './CostCard'
+import { CostCard, formattedTotal } from './CostCard'
 
 const categories = [
   'Mechanical',
@@ -67,58 +66,6 @@ function Send({ room, estimate }: { room: MeetRoom; estimate: MeetingEstimate })
   )
 }
 
-function Amounts({
-  model,
-  book,
-  rates,
-  basis,
-  area,
-  room,
-}: {
-  model: ModelState
-  book: ReadablePriceBook | null
-  rates: Rates
-  basis: Basis
-  area: string
-  room: MeetRoom | null
-}) {
-  const result = useMemo(() => {
-    try {
-      if (book) {
-        const summary = constructionCostSummary(priceWithBook(model, book))
-        if (!summary.rows.length) return 'No work matched this price book. Check the scope or use allowances.'
-        return meetingEstimate.parse({ ...summary, basis: 'takeoff' })
-      }
-      const rows = categories.flatMap((name) => {
-        const r = rates[name]
-        if (!r || !parts.some((key) => r[key] !== '')) return []
-        return [{ name, labor: cents(r.Labor), material: cents(r.Materials), other: cents(r.Other), unsplit: 0 }]
-      })
-      if (!rows.length) return 'Enter allowances to calculate a preliminary amount. Blank trades are excluded.'
-      const quantity = basis === 'lump' ? 1 : Number(area)
-      if (!(quantity > 0) || !Number.isFinite(quantity)) return 'Enter the area in scope.'
-      return meetingEstimate.parse({
-        ...constructionAllowances('USD', quantity, rows),
-        basis: 'allowances',
-        missing: categories.length - rows.length,
-      })
-    } catch (error) {
-      return error instanceof Error && error.name !== 'ZodError'
-        ? error.message
-        : 'Check the amounts and grouping. The discussion view supports up to 40 groups.'
-    }
-  }, [model, book, rates, basis, area])
-  return typeof result === 'string' ? (
-    <p role="status" className="text-xs">
-      {result}
-    </p>
-  ) : (
-    <>
-      <CostCard estimate={result} />
-      {room && <Send room={room} estimate={result} />}
-    </>
-  )
-}
 export function ConstructionCost({ store, projectId, room }: Props) {
   const [open, show] = useState(false)
   const port = useEditorHost().data.costSource
@@ -131,11 +78,53 @@ export function ConstructionCost({ store, projectId, room }: Props) {
   const [area, enterArea] = useState('')
   const [manual, set] = useState<Record<Basis, Rates>>({ lump: {}, ft2: {}, m2: {} })
   const rates = manual[basis]
+  // Keep a live amount after closing. An empty or lump-sum estimate needs no model reads.
+  const model = useModelSelector(book || basis !== 'lump' ? store : null, selectModel)
+  const gross = useMemo(
+    () => (basis === 'lump' || picked || !model ? null : designMetrics(model)),
+    [model, basis, picked],
+  )
+  const measured = gross && basis !== 'lump' ? convert(gross.grossArea.total.value, 'm2', basis) : 0
+  const amount = area || (measured > 0 ? String(Number(measured.toFixed(2))) : '')
+  const result = useMemo<MeetingEstimate | string>(() => {
+    try {
+      if (picked && !book) return error || 'Loading price book…'
+      if (book) {
+        if (!model) return 'Waiting for the model…'
+        const summary = constructionCostSummary(priceWithBook(model, book))
+        if (!summary.rows.length) return 'No work matched this price book. Check the scope or use allowances.'
+        return meetingEstimate.parse({ ...summary, basis: 'takeoff' })
+      }
+      const rows = categories.flatMap((name) => {
+        const r = rates[name]
+        if (!r || !parts.some((key) => r[key] !== '')) return []
+        return [{ name, labor: cents(r.Labor), material: cents(r.Materials), other: cents(r.Other), unsplit: 0 }]
+      })
+      if (!rows.length) return 'Enter allowances to calculate a preliminary amount. Blank trades are excluded.'
+      const quantity = basis === 'lump' ? 1 : Number(amount)
+      if (!(quantity > 0) || !Number.isFinite(quantity)) return 'Enter the area in scope.'
+      return meetingEstimate.parse({
+        ...constructionAllowances('USD', quantity, rows),
+        basis: 'allowances',
+        missing: categories.length - rows.length,
+      })
+    } catch (error) {
+      return error instanceof Error && error.name !== 'ZodError'
+        ? error.message
+        : 'Check the amounts and grouping. The discussion view supports up to 40 groups.'
+    }
+  }, [model, book, picked, error, rates, basis, amount])
+
+  const current = typeof result === 'string' ? null : result
+  const total = current && formattedTotal(current)
+  const partial = current && (current.missing > 0 || current.warnings > 0)
+  const title = total
+    ? 'Construction cost · ' + total + (partial ? ' · Check scope and pricing' : '')
+    : 'Construction cost · Add estimate'
   useEffect(() => {
     if (!open || !port) return
     let gone = false
     warn('')
-    read(null)
     void api
       .list(projectId)
       .then(async (result) => {
@@ -147,7 +136,10 @@ export function ConstructionCost({ store, projectId, room }: Props) {
         }
       })
       .catch(() => {
-        if (!gone) warn('Price book unavailable. Check access or choose allowances.')
+        if (!gone) {
+          read(null)
+          warn('Price book unavailable. Check access or choose allowances.')
+        }
       })
     return () => {
       gone = true
@@ -159,19 +151,12 @@ export function ConstructionCost({ store, projectId, room }: Props) {
       onOpenChange={(value) => {
         if (value && document.pointerLockElement) document.exitPointerLock()
         show(value)
-        read(null)
       }}
     >
       <PopoverTrigger asChild>
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-7 gap-1 px-2 text-xs"
-          aria-label="Construction cost"
-          title="Construction cost"
-        >
-          <Calculator />
-          <span className="hidden xl:inline">Cost</span>
+        <Button size="sm" className="px-2.5 text-sm font-semibold tabular-nums" aria-label={title} title={title}>
+          {partial && <CircleAlert aria-hidden />}
+          {total ?? 'Add estimate'}
         </Button>
       </PopoverTrigger>
       <PopoverContent
@@ -198,77 +183,69 @@ export function ConstructionCost({ store, projectId, room }: Props) {
             ))}
           </NativeSelect>
         )}
-        {error && (
+        {error && !picked && (
           <p role="alert" className="text-xs">
             {error}
           </p>
         )}
-        <ModelFromStore store={store}>
-          {(model) =>
-            model && (
-              <Scope
-                model={model}
-                book={book}
-                picked={picked}
-                basis={basis}
-                area={area}
-                rates={rates}
-                room={room}
-                choose={(v) => {
-                  choose(v)
-                  enterArea('')
-                }}
-                enterArea={enterArea}
-                change={(name, part, value) =>
-                  set((old) => ({
-                    ...old,
-                    [basis]: { ...old[basis], [name]: { ...(old[basis][name] ?? blank()), [part]: value } },
-                  }))
-                }
-              />
-            )
-          }
-        </ModelFromStore>
+        {picked ? (
+          book && model && <p className="text-xs">Model revision {model.revision} · All work after Existing</p>
+        ) : (
+          <Scope
+            incomplete={!!gross?.notMeasured.count}
+            amount={amount}
+            basis={basis}
+            area={area}
+            rates={rates}
+            choose={(v) => {
+              choose(v)
+              enterArea('')
+            }}
+            enterArea={enterArea}
+            change={(name, part, value) =>
+              set((old) => ({
+                ...old,
+                [basis]: { ...old[basis], [name]: { ...(old[basis][name] ?? blank()), [part]: value } },
+              }))
+            }
+          />
+        )}
+        {typeof result === 'string' ? (
+          <p role="status" className="text-xs">
+            {result}
+          </p>
+        ) : (
+          <>
+            <CostCard estimate={result} />
+            {room && <Send room={room} estimate={result} />}
+          </>
+        )}
       </PopoverContent>
     </Popover>
   )
 }
 
 function Scope({
-  model,
-  book,
-  picked,
+  incomplete,
+  amount,
   basis,
   area,
   rates,
-  room,
   choose,
   enterArea,
   change,
 }: {
-  model: ModelState
-  book: ReadablePriceBook | null
-  picked: string
+  incomplete: boolean
+  amount: string
   basis: Basis
   area: string
   rates: Rates
-  room: MeetRoom | null
   choose: (v: Basis) => void
   enterArea: (s: string) => void
   change: (name: string, part: (typeof parts)[number], value: string) => void
 }) {
   const [editing, edit] = useState(() => !Object.keys(rates).length)
-  const gross = useMemo(() => (basis === 'lump' || picked ? null : designMetrics(model)), [model, basis, picked])
-  const measured = gross && basis !== 'lump' ? convert(gross.grossArea.total.value, 'm2', basis) : 0
   const unit = basis === 'ft2' ? 'ft²' : 'm²'
-  const amount = area || (measured > 0 ? String(Number(measured.toFixed(2))) : '')
-  if (picked)
-    return book ? (
-      <>
-        <p className="text-xs">Model revision {model.revision} · All work after Existing</p>
-        <Amounts model={model} book={book} basis={basis} rates={rates} area={amount} room={room} />
-      </>
-    ) : null
   return (
     <>
       <NativeSelect
@@ -290,8 +267,7 @@ function Scope({
             onChange={(e) => enterArea(e.target.value)}
           />
           <span>
-            {gross?.notMeasured.count ? 'Some floors have no measured area. ' : ''}For renovations, enter just the area
-            in scope.
+            {incomplete ? 'Some floors have no measured area. ' : ''}For renovations, enter just the area in scope.
           </span>
         </label>
       )}
@@ -322,7 +298,6 @@ function Scope({
           Other includes equipment, subcontractors and indirect costs. Blank cells add nothing.
         </p>
       </details>
-      <Amounts model={model} book={null} rates={rates} area={amount} basis={basis} room={room} />
     </>
   )
 }

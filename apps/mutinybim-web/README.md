@@ -41,7 +41,7 @@ removes its library.
 | `/models` | Their models and the ones shared with them, each with its drawing. Finds one by name or owner; makes one (blank, the sample or one of their templates); makes templates; renames, forks or deletes from the **⋯** menu (asks first, and deletes the model's stored files with it); answers invitations and ownership offers. |
 | `/models/<model>/share` | Anyone with model access can invite by email up to their own role. The owner manages existing access and pending invitations. |
 | `/models/<model>/files` | The model's printed and issued drawing sets, newest first, each with a Download button. Anyone who can open the model sees the page and can download, view-only included. |
-| `/m/<model>` | The editor. The bar above it has the way back, the theme toggle, **Ask AI** and **Connect an assistant**; "View only" on a model shared to view. |
+| `/m/<model>` | The editor. The bar above it has the way back, the theme toggle and the model menu with **Ask AI** and **Connect an assistant**; "View only" on a model shared to view. |
 | `/settings` | Their name; password; linking a sign-in provider; **Your AI**: their own provider key, kept only in their browser. |
 | `/connect` | The address to paste into Claude, ChatGPT, Grok or Cursor (`<this app>/mcp`), the assistants they have signed in (and Sign out), and agent keys for a tool server on their own computer. |
 | `/oauth/authorize` | "Let “<assistant>” use your models?": Allow or Don't allow. |
@@ -2082,7 +2082,9 @@ external agent or put lead details in the public title or caption.
 
 ### Construction cost during a review
 
-Open **Cost** beside **Meet** in the project editor. This is a private
+Click **Add estimate** beside **Meet** in the project editor. Once priced,
+the button shows the included total, even with the panel closed. Click
+the amount to reopen it. The alert icon flags partial scope or a warning. This is a private
 working view. Its allowance entries last while the project stays open.
 The estimate does not appear on the booking link, in the lobby, in the
 saved model or on a sheet.
@@ -2096,7 +2098,8 @@ saved model or on a sheet.
   metre. The area defaults to gross floors when available. Override it
   for a partial renovation. Blank cells contribute nothing. Switching
   the basis keeps separate inputs. Do not add both methods together.
-- Expand a trade to review its components. **Show in Meet** sends the
+- Expand **MEP** to see mechanical, electrical and plumbing separately.
+  Expand a trade to review its components. **Show in Meet** sends the
   current breakdown only to people in the room. The host can refresh
   or stop the shared view. Closing the private panel does not retract a
   shared estimate. New arrivals need a fresh share. No price book,

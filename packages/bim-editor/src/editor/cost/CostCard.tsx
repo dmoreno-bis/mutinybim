@@ -48,9 +48,16 @@ const mep = new Set([
   'Electrical',
   'Plumbing',
 ])
+type CostRow = MeetingEstimate['rows'][number]
+const sumRows = (rows: CostRow[]) => rows.reduce((sum, r) => sum + constructionTotal(r), 0)
+
+export function formattedTotal({ rows, currency }: MeetingEstimate) {
+  return formatMoney(money(sumRows(rows), currency)).replace(/\.0+(?= |$)/, '')
+}
+
 export function CostCard({ estimate }: { estimate: MeetingEstimate }) {
   const { currency, rows, missing, warnings } = estimate
-  const total = rows.reduce((sum, r) => sum + constructionTotal(r), 0)
+  const otherTrades = rows.filter((r) => !mep.has(r.name))
   const services = rows.filter((r) => mep.has(r.name))
   const fmt = (minor: number) => formatMoney(money(minor, currency))
   const components = [
@@ -59,6 +66,24 @@ export function CostCard({ estimate }: { estimate: MeetingEstimate }) {
     ['Equipment, subs & other', 'other'],
     ['Unallocated', 'unsplit'],
   ] as const
+  const trade = (r: CostRow) => (
+    <details key={r.name} className="py-2">
+      <summary className="cursor-pointer">
+        <strong className="float-right ml-2">{fmt(constructionTotal(r))}</strong>
+        {names[r.name] ?? r.name}
+      </summary>
+      <dl className="mt-2 grid grid-cols-[1fr_auto] gap-x-2 gap-y-1 pl-3 text-muted-foreground">
+        {components
+          .filter(([, key]) => r[key] !== 0)
+          .map(([label, key]) => (
+            <div key={key} className="contents">
+              <dt>{label}</dt>
+              <dd className="text-right">{fmt(r[key])}</dd>
+            </div>
+          ))}
+      </dl>
+    </details>
+  )
   return (
     <div className="min-w-0 space-y-2 text-xs tabular-nums">
       <p className="text-muted-foreground">
@@ -66,35 +91,21 @@ export function CostCard({ estimate }: { estimate: MeetingEstimate }) {
       </p>
       <div className="flex flex-wrap items-baseline justify-between gap-1">
         <strong>{missing || estimate.basis === 'allowances' ? 'Included scope' : 'Priced scope'}</strong>
-        <strong className="text-lg">{fmt(total)}</strong>
+        <strong className="text-lg">{formattedTotal(estimate)}</strong>
       </div>
-      {services.length > 0 && (
-        <div className="flex justify-between gap-1">
-          <span>MEP included</span>
-          <strong>{fmt(services.reduce((sum, r) => sum + constructionTotal(r), 0))}</strong>
-        </div>
-      )}
       {missing > 0 && <p role="status">{missing} unpriced groups excluded. This is a partial estimate.</p>}
       {warnings > 0 && <p role="alert">Review {warnings} rate or duplicate pricing issues.</p>}
       <div className="divide-y border-y">
-        {rows.map((r, i) => (
-          <details key={i} className="py-2">
-            <summary className="cursor-pointer">
-              <strong className="float-right ml-2">{fmt(constructionTotal(r))}</strong>
-              {names[r.name] ?? r.name}
+        {services.length > 0 && (
+          <details className="py-2">
+            <summary className="cursor-pointer font-semibold">
+              <strong className="float-right ml-2">{fmt(sumRows(services))}</strong>
+              MEP
             </summary>
-            <dl className="mt-2 grid grid-cols-[1fr_auto] gap-x-2 gap-y-1 pl-3 text-muted-foreground">
-              {components
-                .filter(([, key]) => r[key] !== 0)
-                .map(([label, key]) => (
-                  <div key={key} className="contents">
-                    <dt>{label}</dt>
-                    <dd className="text-right">{fmt(r[key])}</dd>
-                  </div>
-                ))}
-            </dl>
+            <div className="mt-1 divide-y pl-3">{services.map(trade)}</div>
           </details>
-        ))}
+        )}
+        {otherTrades.map(trade)}
       </div>
       <details>
         <summary className="cursor-pointer font-medium">Labor and materials across trades</summary>

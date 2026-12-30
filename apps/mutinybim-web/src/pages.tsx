@@ -1553,7 +1553,7 @@ export function settingsPage(
         <CardHeader>
           <CardTitle>Your AI</CardTitle>
           <CardDescription>
-            This app pays for no AI. Paste a key from your own AI provider and the <strong>Ask AI</strong> button in the editor uses it. The key is kept <strong>only in this browser</strong>: never sent to this server, never saved in your account, never in our logs. Your browser sends your questions straight to the provider, and the provider bills you.
+            This app pays for no AI. Paste a key from your own AI provider and <strong>Ask AI</strong> in the model menu uses it. The key is kept <strong>only in this browser</strong>: never sent to this server, never saved in your account, never in our logs. Your browser sends your questions straight to the provider, and the provider bills you.
           </CardDescription>
         </CardHeader>
         <div id="ai-settings" className="group flex flex-col gap-3" data-state="loading">
