@@ -6,6 +6,8 @@ import {
   ASCE7_22_VERTICAL_EQ as EQ,
   SEISMIC_VERTICAL_DISTRIBUTION_CALC_ID,
   SEISMIC_VERTICAL_INPUTS_NOTE,
+  DIAPHRAGM_LIMITS,
+  DIAPHRAGM_WEIGHT_BASIS,
   runSeismicVerticalDistribution,
   seismicVerticalDistributionInputSchema,
   type DiaphragmForceGoverns,
@@ -206,6 +208,9 @@ export function seismicVerticalDistributionSheetSpec(request: CalcSheetBuildRequ
           ? `Diaphragm design force F_px bounded by [0.2 SDS Ie w_px, 0.4 SDS Ie w_px]; peak F_px = ${fmt(r.maxFpxKip ?? 0, 2)} kip`
           : "Not checked: sds_g and ie were not given (f_px_kip is null)",
       },
+      ...(r.diaphragmChecked ? [{ section: "Diaphragm scope", note: DIAPHRAGM_LIMITS }] : []),
+      ...(r.diaphragmChecked && r.levels.some((level) => !level.wPxExplicit)
+        ? [{ section: "Diaphragm weight", note: DIAPHRAGM_WEIGHT_BASIS }] : []),
       { section: "Basis", note: text(SEISMIC_VERTICAL_INPUTS_NOTE) },
       ...distinctWeightSources.map((src) => ({ section: "Story weight source", note: text(src) })),
       ...distinctWpxSources.map((src) => ({ section: "Diaphragm weight source", note: text(src) })),

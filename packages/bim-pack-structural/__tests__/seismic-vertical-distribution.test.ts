@@ -264,6 +264,18 @@ describe("the live calculation sheet block agrees with ctx.calc and refuses bad 
     expect(rendered).toContain("Eq. 12.8-11 and 12.8-12");
     expect(rendered).toContain("Eq. 12.10-1 to 12.10-3");
     expect(rendered).toContain(SRC);
+    expect(rendered).toContain("w_px = w_x");
+    expect(rendered).toContain("12.10.3");
+    expect(rendered).toContain("12.10.4");
+    expect(rendered).toContain("transfer forces");
+  });
+
+  it("omits the assumed weight note when every diaphragm weight is supplied", () => {
+    const input = { ...INPUTS, levels: INPUTS.levels.map((level) => ({ ...level, w_px_kip: s(400) })) };
+    const spec = seismicVerticalDistributionSheetSpec({ options: seismicVerticalDistributionSheetOptions(input) });
+    if ("refused" in spec) throw new Error(spec.refused);
+    expect(spec.citations.some((c) => c.note?.includes("w_px = w_x"))).toBe(false);
+    expect(spec.citations.some((c) => c.note?.includes("transfer forces"))).toBe(true);
   });
 
   it("handles chunked levels_json_0..N for taller buildings and notes unchecked F_px when sds_g/ie are omitted", () => {

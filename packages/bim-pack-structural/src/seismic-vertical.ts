@@ -33,6 +33,12 @@ const asce = (clause: string, detail: string): CalcCitation => ({
 export const SEISMIC_VERTICAL_INPUTS_NOTE =
   "Inputs taken as given: base shear V, period T, story seismic weights w_x (and optional w_px, SDS and Ie) come from the project's base shear calculation, gravity weight takeoff, hazard report or ASCE 7-22 tables; none are built in. Check each against its source, and compare the result with a hand calculation from the same inputs (the calc's reference cases show three).";
 
+/** Shared by the calculation receipt and printed sheet. */
+export const DIAPHRAGM_LIMITS =
+  "F_px uses 12.10.1.1 only. Check whether 12.10.3 is required. This calculation omits 12.10.3, 12.10.4 and transfer forces from offset vertical elements.";
+export const DIAPHRAGM_WEIGHT_BASIS =
+  "Where no separate diaphragm weight is given, this calculation assumes w_px = w_x. Verify the tributary weight and supply w_px_kip where it differs.";
+
 /** ASCE 7-22 equation numbers cited by this calc, in one table. */
 export const ASCE7_22_VERTICAL_EQ = {
   /** Lateral seismic force at level x: F_x = C_vx · V. */
@@ -206,17 +212,21 @@ export function seismicVerticalDistribution(i: z.output<typeof seismicVerticalDi
   let baseOverturningMomentKipFt = 0;
   let maxFpxKip: number | null = diaphragmChecked ? 0 : null;
 
-  distributed.forEach(({ lvl, wHk, cvx, fxKip }, idx) => {
+  // Walk down from the roof. Only the shear above the current level
+  // contributes to its moment. This avoids copying and summing each suffix.
+  let storyShearKip = 0;
+  let overturningMomentKipFt = 0;
+  let cumulativeWeightKip = 0;
+  let aboveFt: number | undefined;
+  for (let idx = distributed.length - 1; idx >= 0; idx--) {
+    const row = distributed[idx];
+    if (!row) throw new CalcRangeError();
+    const { lvl, wHk, cvx, fxKip } = row;
+    if (aboveFt !== undefined) overturningMomentKipFt += storyShearKip * (aboveFt - lvl.height_ft);
+    aboveFt = lvl.height_ft;
+    storyShearKip += fxKip;
+    cumulativeWeightKip += lvl.weight_kip.value;
     baseOverturningMomentKipFt += fxKip * lvl.height_ft;
-
-    let storyShearKip = 0;
-    let overturningMomentKipFt = 0;
-    let cumulativeWeightKip = 0;
-    for (const upper of distributed.slice(idx)) {
-      storyShearKip += upper.fxKip;
-      overturningMomentKipFt += upper.fxKip * (upper.lvl.height_ft - lvl.height_ft);
-      cumulativeWeightKip += upper.lvl.weight_kip.value;
-    }
 
     const wPxExplicit = lvl.w_px_kip !== undefined;
     const wPxKip = lvl.w_px_kip ? lvl.w_px_kip.value : lvl.weight_kip.value;
@@ -273,7 +283,8 @@ export function seismicVerticalDistribution(i: z.output<typeof seismicVerticalDi
       fpxKip,
       fpxGoverns,
     });
-  });
+  }
+  levels.reverse();
 
   const effectiveHeightFt = baseOverturningMomentKipFt / v;
   if (![sumCvx, sumFxKip, baseOverturningMomentKipFt, effectiveHeightFt].every((n) => Number.isFinite(n) && n > 0)) {
@@ -397,6 +408,7 @@ export function runSeismicVerticalDistribution(i: z.output<typeof seismicVertica
   });
 
   const issues: CalcIssueRow[] = [];
+  if (r.diaphragmChecked) issues.push({ severity: "info", message: DIAPHRAGM_LIMITS, cite: [DIAPHRAGM_FPX] });
   if (!r.diaphragmChecked) {
     issues.push(
       notChecked(
@@ -406,7 +418,7 @@ export function runSeismicVerticalDistribution(i: z.output<typeof seismicVertica
   } else if (r.levels.some((lvl) => !lvl.wPxExplicit)) {
     issues.push({
       severity: "info",
-      message: "For levels where tributary diaphragm weight w_px_kip was not given separately, w_px = w_x was used per ASCE 7-22 §12.10.1.1. Supply w_px_kip when wall weights parallel to the seismic force are excluded from diaphragm weight.",
+      message: DIAPHRAGM_WEIGHT_BASIS,
       cite: [DIAPHRAGM_FPX],
     });
   }
