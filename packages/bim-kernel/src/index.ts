@@ -131,6 +131,7 @@ export * from "./drawing/printed-items";
 export * from "./drawing/print-hash";
 export { STANDARD_SHEET_CAP_RATIO, sheetTextFamily, usesCourier } from "./drawing/printed-text";
 export * from "./drawing/title-block-definition";
+export * from "./drawing/title-block-bindings";
 export * from "./drawing/inline-picture";
 export * from "./drawing/title-block";
 export * from "./drawing/title-block-fit";
@@ -440,6 +441,7 @@ export { REFERENCE_PLANE_KIND, isReferencePlane, referencePlaneLabel, type Refer
 export * from "./datums/grid-labels";
 export * from "./datums/layout-points";
 export * from "./datums/site-zones";
+export * from "./datums/safety-zone-policy";
 export * from "./datums/grid-curve";
 export * from "./datums/grid-location";
 export { PLACEMENT_MAX_OFFSET_MM } from "./placement/geometric";
@@ -643,6 +645,9 @@ export * from "./flythrough";
 export * from "./drawing/spec-sheet";
 // Configurable spatial containment and routing-zone policy rules.
 export * from "./policy/routing-zones";
+// Inherited edit-lock policy, indirect write validation, and checkpoint feasibility evaluation.
+export * from "./policy/edit-locks";
+export * from "./policy/feasibility";
 export * from "./discard-branch-changes";
 export * from "./words";
 // Linked point clouds: a bounded LAS sample, a plan cut, wall candidates and a deviation check (#2272).
