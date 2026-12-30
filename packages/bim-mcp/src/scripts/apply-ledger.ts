@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { ShowcaseRequest } from "@permitzip/bim-script";
 import { stringifyToolJson } from "../answers";
 import type { ToolResult } from "../host";
 
@@ -95,7 +96,7 @@ interface Running {
   readonly callerId: string;
   readonly startedAt: number;
   phase: ApplyPhase;
-  showcase?: boolean;
+  showcase?: ShowcaseRequest["action"];
   approval: ApprovalWaiting | undefined;
   answeredPending: boolean;
   done: Promise<ToolResult>;
@@ -123,9 +124,9 @@ export function pinApplyAccess(access: ApplyAccess): void {
 }
 
 /** Live release state belongs to the host. Polls retain a stable call ID, never a cached link. */
-export function markShowcase(): string | undefined {
+export function markShowcase(action: ShowcaseRequest["action"]): string | undefined {
   const running = current.getStore();
-  if (running) running.showcase = true;
+  if (running) running.showcase = action;
   return running?.id;
 }
 
@@ -364,6 +365,15 @@ function waitingWords(running: Running, tool: LongCallTool): string {
   return "Still re-running and checking the script on the model (the model server is slow).";
 }
 
+// Include only the operation. Release IDs, links and the current publication
+// state are read from the host, never from an old pending answer.
+const showcaseSteps: Record<ShowcaseRequest["action"], string> = {
+  save: "Saving a private snapshot does not publish it. Publication needs a separate owner approval.",
+  publish: "Publishing makes the saved walk public to anyone with the link.",
+  withdraw: "Withdrawal retires both the public link and the release ID.",
+  status: "Reading showcase status does not change a release.",
+};
+
 function pendingBody(running: Running, modelId: string | undefined, now: number, tool: LongCallTool): ToolResult {
   const words = TOOL_WORDS[tool];
   return json({
@@ -374,8 +384,9 @@ function pendingBody(running: Running, modelId: string | undefined, now: number,
     ...(running.phase === "rendering" && running.progress ? { progress_percent: Math.floor(running.progress.done * 100) } : {}),
     running_s: Math.max(0, Math.round((now - running.startedAt) / 1000)),
     message: `Not finished yet: ${waitingWords(running, tool)}`,
+    ...(running.showcase && { kind: "showcase", action: running.showcase }),
     next: running.showcase
-      ? "Check rendering.showcaseRelease with action status before retrying the exact same request. Withdrawal retires both IDs."
+      ? showcaseSteps[running.showcase] + " Check rendering.showcaseRelease with action status before retrying the exact same request."
       : words.nextIn?.[running.phase] ?? words.next,
     ...(modelId ? { model_id: modelId } : {}),
   });
