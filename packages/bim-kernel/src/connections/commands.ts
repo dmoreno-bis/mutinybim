@@ -62,7 +62,7 @@ export const conductorSetSchema = z.object({
   groundRole: z.enum(["egc", "ssbj"]).optional(),
   material: z.enum(CONDUCTOR_MATERIALS),
 }).strict().refine(c => !c.groundRole || !!c.groundSize, {
-  path: ["groundRole"], message: "A conductor role requires a ground size.",
+  path: ["groundRole"], message: "Specify a ground size before choosing its role.",
 });
 /** Design fields are strict: a key that isn't one is refused by name, never dropped (an edit that drops it saves as a change that changed nothing). */
 const electricalSchema = z.object({
