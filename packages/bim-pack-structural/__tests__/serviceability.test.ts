@@ -34,8 +34,8 @@ function sampleTable(liveDenom: number, extra: { readonly totalDenom?: number; r
   };
 }
 
-function beamFrame(opts: { readonly includeCode?: boolean; readonly beamClassId?: string; readonly creepFactor?: number } = {}): ModelState {
-  let model = twoBayFrame();
+function beamFrame(opts: { readonly rtuWeightLb?: number; readonly roofUse?: string; readonly includeCode?: boolean; readonly beamClassId?: string; readonly creepFactor?: number } = {}): ModelState {
+  let model = twoBayFrame(opts);
   const beam = model.elements[BEAM_B2];
   if (beam?.kind === "beam") {
     model = {
@@ -143,5 +143,31 @@ describe("Structural serviceability pack unit tests", () => {
     );
     const patch = sched.apply({ model, revision: 1, changedIds: [], policy: failPol });
     expect(patch.upserts.some((u) => u.elementId === BEAM_B2 && u.values.status === "Fail")).toBe(true);
+  });
+});
+
+
+describe("serviceability of the complete loaded span", () => {
+  function check(loadCase: string, weight: number, creepFactor: number, roofUse = "struct.roof_ordinary") {
+    const model = beamFrame({ rtuWeightLb: weight, creepFactor, roofUse });
+    const beam = model.elements[BEAM_B2];
+    if (!beam) throw new Error("missing B2");
+    const table = { ...sampleTable(180), rows: [["floor", loadCase, 180]] };
+    const policy = createPolicyContext({ scopeKey: "project:x", lookupTables: { project: [table] } });
+    return evaluateBeamServiceability(model.elements, beam, policy);
+  }
+
+  it("never passes a partial total when the deck live load is unknown", () => {
+    expect(check("total", 2000, 0, "unknown-use").missingDataState).toBe("missing_deflection_inputs");
+  });
+
+  it("keeps the off-centre rooftop unit at zero creep and reproduces the total at unity", () => {
+    const live = check("live", 2000, 0).governing?.actualDeflectionIn;
+    const light = check("dead_plus_live", 2000, 0).governing?.actualDeflectionIn;
+    const heavy = check("dead_plus_live", 50000, 0).governing?.actualDeflectionIn;
+    const total = check("total", 2000, 1).governing?.actualDeflectionIn;
+    expect(light).toBeGreaterThan(live ?? Infinity);
+    expect(heavy).toBeGreaterThan(light ?? Infinity);
+    expect(check("dead_plus_live", 2000, 1).governing?.actualDeflectionIn).toBeCloseTo(total ?? NaN, 8);
   });
 });

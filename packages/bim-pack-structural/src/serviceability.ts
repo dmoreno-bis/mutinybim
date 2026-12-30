@@ -16,7 +16,7 @@ import { elementTypeValue, type PackReadDef, type PackReadScope, type PackRefusa
 import { fromSI, isUnitCode, kindsOfUnit, to, toSI, type UnitCode } from "@permitzip/bim-units";
 import { z } from "zod";
 import { STRUCT_KEYS } from "./frame";
-import { LOAD_PATH_READ_KINDS, structuralLoadPath, type BeamLoadResult } from "./load-path";
+import { combinedBeamDeflection, LOAD_PATH_READ_KINDS, structuralLoadPath, type BeamLoadResult } from "./load-path";
 
 /**
  * Policy-driven structural beam serviceability evaluation (#1009).
@@ -394,9 +394,15 @@ export function evaluateBeamServiceability(
     return true;
   });
 
+  if (beamLoad.deflectionInputStatus === "Live incomplete") {
+    return unevaluated(
+      "missing_deflection_inputs", "Unevaluated (live load incomplete)",
+      `Beam ${rawMark} is missing part of its live load. The known total cannot establish a serviceability result.`,
+    );
+  }
   const spanIn = to(beamLoad.span, "in");
   const totalIn = beamLoad.maxDeflection !== undefined ? to(beamLoad.maxDeflection, "in") : null;
-  const liveIn = beamLoad.maxLiveDeflection !== undefined && beamLoad.deflectionInputStatus !== "Live incomplete"
+  const liveIn = beamLoad.maxLiveDeflection !== undefined
     ? to(beamLoad.maxLiveDeflection, "in")
     : null;
 
@@ -427,7 +433,7 @@ export function evaluateBeamServiceability(
       }
       actualIn = totalIn;
     } else {
-      // dead_plus_live: creep-aware serviceability deflection Δ = Δ_live + Kcr * Δ_dead
+      // dead_plus_live: creep-aware serviceability deflection apply Kcr to dead load and retain live and equipment loads.
       const kcr = memberCreep ?? row.creepFactor ?? (isSteel ? 0 : null);
       if (kcr === null) {
         return unevaluated(
@@ -443,8 +449,12 @@ export function evaluateBeamServiceability(
           `Beam ${rawMark} needs both live and total elastic deflection to evaluate dead_plus_live serviceability.`,
         );
       }
-      const deadIn = Math.max(0, totalIn - liveIn);
-      actualIn = liveIn + kcr * deadIn;
+      const combined = combinedBeamDeflection(elements as ModelState["elements"], beamLoad, { dead: kcr, live: 1, equipment: 1 });
+      if (combined === undefined) {
+        return unevaluated("missing_deflection_inputs", "Unevaluated (combined deflection unavailable)",
+          `Beam ${rawMark} needs a complete gravity load combination for this criterion.`);
+      }
+      actualIn = to(combined, "in");
       creepUsed = kcr;
     }
 
@@ -452,7 +462,7 @@ export function evaluateBeamServiceability(
     const allowableIn = row.maxAbsIn !== null ? Math.min(ratioAllowableIn, row.maxAbsIn) : ratioAllowableIn;
     const absGoverns = row.maxAbsIn !== null && row.maxAbsIn < ratioAllowableIn;
     const utilization = allowableIn > 0 ? actualIn / allowableIn : Number.POSITIVE_INFINITY;
-    const loadLabel = row.loadCase === "live" ? "Live" : row.loadCase === "total" ? "Total" : `Kcr=${creepUsed} D+L`;
+    const loadLabel = row.loadCase === "live" ? "Live" : row.loadCase === "total" ? "Total" : `Kcr=${creepUsed} D + live + equipment`;
     const allowableLabel = absGoverns ? `${row.maxAbsIn?.toFixed(2)} in cap` : `L/${row.maxRatioDenominator}`;
 
     checks.push({
@@ -475,6 +485,13 @@ export function evaluateBeamServiceability(
     discipline: "structure",
     elementClass: el.kind === "beam" ? el.classId : undefined,
   });
+  const memberRel = positiveNumberValue(elements, el, STRUCT_KEYS.relativeDeflectionLimit);
+  const memberAbsMm = positiveNumberValue(elements, el, STRUCT_KEYS.absoluteDeflectionLimit);
+  const totalCap = limitResult.status === "ok" && limitResult.limits.some(({ limit }) => limit.band.max !== undefined);
+  if ((memberRel !== null && liveIn === null) || ((totalCap || memberAbsMm !== null) && totalIn === null)) {
+    return unevaluated("missing_deflection_inputs", "Unevaluated (deflection limit unchecked)",
+      `Beam ${rawMark} lacks the deflection needed to check a member or design limit.`);
+  }
   if (limitResult.status === "ok" && totalIn !== null) {
     for (const resolved of limitResult.limits) {
       if (resolved.limit.band.max === undefined) continue;
@@ -497,7 +514,6 @@ export function evaluateBeamServiceability(
   }
 
   // Explicit engineer-defined member criteria (struct.serviceability.relative_deflection_limit / absolute_deflection_limit).
-  const memberRel = positiveNumberValue(elements, el, STRUCT_KEYS.relativeDeflectionLimit);
   if (memberRel !== null && liveIn !== null) {
     const allowableIn = spanIn / memberRel;
     const utilization = liveIn / allowableIn;
@@ -514,7 +530,6 @@ export function evaluateBeamServiceability(
       creepFactorUsed: null,
     });
   }
-  const memberAbsMm = positiveNumberValue(elements, el, STRUCT_KEYS.absoluteDeflectionLimit);
   if (memberAbsMm !== null && totalIn !== null) {
     const allowableIn = memberAbsMm / MM_PER_IN;
     const utilization = totalIn / allowableIn;
@@ -565,7 +580,7 @@ export function beamServiceabilityRule(packId: string): RuleDef {
     kinds: ["beam"],
     reads: [...STRUCTURAL_SERVICEABILITY_READ_KINDS],
     policyDeps: STRUCTURAL_SERVICEABILITY_POLICY_DEPS,
-    limits: `Firm/project lookup_table in slot "${STRUCTURAL_DEFLECTION_LIMITS_SLOT}", applicable design_limit records, and member struct.serviceability.* criteria.`,
+    limits: `Simple spans with modeled dead, live and equipment loads. Snow and wind are outside this check. Firm/project lookup_table in slot "${STRUCTURAL_DEFLECTION_LIMITS_SLOT}", applicable design_limit records, and member struct.serviceability.* criteria.`,
     notChecked: {
       skips(model, el) {
         if (el.kind !== "beam") return false;
