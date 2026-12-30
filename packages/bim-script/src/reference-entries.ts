@@ -593,6 +593,27 @@ export default defineScript({
 `,
   },
   {
+    name: "cost.constructionSummary",
+    summary: "Group a priced takeoff by CSI division, UniFormat system or cost code for a construction cost discussion. Returns labor, material, other and unsplit minor units, missing groups and warnings. Private to the caller. Show only reviewed results in Meet.",
+    signature: "constructionSummary(priced: PricedTakeoff): ConstructionCostSummary",
+    topics: ["cost of construction", "trade breakdown", "labor", "materials", "RFP", "Meet"],
+    example: `import { cost, defineScript } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout", reads: { all: true }, parameters: {},
+  run(ctx) {
+    ${SAMPLE_COST_BOOK}
+    ctx.report("Construction cost", cost.constructionSummary(cost.price(ctx, "owner-csi", "owner-1", { sources: [book] })));
+  },
+});`,
+  },
+  {
+    name: "cost.constructionAllowances",
+    summary: "Extend private allowances by area or by one for lump sums. All rates are integer minor units. Use the construction-cost example to check area first.",
+    signature: "constructionAllowances(currency: string, quantity: number, rates: readonly ConstructionCostRow[]): ConstructionCostSummary",
+    topics: ["construction cost", "labor", "materials", "budget", "cost per area", "sales meeting"],
+    example: kitExampleSource("construction-cost"),
+  },
+  {
     name: "cost.price",
     summary: "Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns). Rates can target either `classification` codes OR native model selectors (`classId`, `groupKey`, `typeId`) with optional specificity filters (`sizeGroup`, `systemId`, `systemKind`, `stageId`, `typeId`). Reports `breakdownGaps` whenever a priced rate's breakdown does not sum to its `unitRate` within one minor unit (pricing still uses `unitRate`), and reports `coverage.status: \"unpriced\"` when measured takeoff groups exist but none match the book. Measured objects with no code in a system the book rates are named in `unpriced` (rooms and spaces are left out when the book has only code rates). An object with a cost code, or with a class the book rates, that the takeoff has no quantity for (a pipe fitting, or one whose measuring failed) is named in `unpriced` with `unmeasured` and its `elementIds`, so coverage is never complete without it. Prices work, not what is already there: every phase after Existing at normal rates, and demolished elements at rates marked `work: \"demolition\"` (named in `noRate` when the book has none, never $0). Existing elements that stay are listed in `existing`, and `phaseId` prices one phase alone. Nothing is ever written to the model.",
     signature: "price(ctx: ScriptContext, sourceId: string, reader: ReaderParty, options?: PriceTakeoffOptions): PricedTakeoff",

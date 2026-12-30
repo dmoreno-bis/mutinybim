@@ -2009,3 +2009,31 @@ This release supplies the presentation controls and handoff. Sourcing
 pictures from an address, generating concepts, qualifying leads and
 building the model are upstream jobs. Never send session cookies to an
 external agent or put lead details in the public title or caption.
+
+### Construction cost during a review
+
+Open **Cost** beside **Meet** in the project editor. This is a private
+working view. Its allowance entries last while the project stays open.
+The estimate does not appear on the booking link, in the lobby, in the
+saved model or on a sheet.
+
+- With a host price book, choose a readable source. The panel prices
+  work after Existing and groups matching CSI divisions and UniFormat
+  systems. Unmatched quantities are excluded. Unsupported or inconsistent
+  splits stay unallocated. A rate or duplicate-pricing warning blocks sharing.
+- For early scope, enter USD allowances for labor, materials and other
+  costs by trade, either as lump sums or rates per square foot or square
+  metre. The area defaults to gross floors when available. Override it
+  for a partial renovation. Blank cells contribute nothing. Switching
+  the basis keeps separate inputs. Do not add both methods together.
+- Expand a trade to review its components. **Show in Meet** sends the
+  current breakdown only to people in the room. The host can refresh
+  or stop the shared view. Closing the private panel does not retract a
+  shared estimate. New arrivals need a fresh share. No price book,
+  unit rates or model references travel with the snapshot. People can
+  keep what they see.
+
+For example, the host might say “This is our early estimate for the
+scope shown. What did you include in your budget that we might have
+missed?” Confirm project location, date, scope and exclusions before
+relying on a figure. No fee or qualification decision is calculated.

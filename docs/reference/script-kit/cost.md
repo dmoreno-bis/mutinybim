@@ -22,6 +22,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`cost.fromPricedTakeoff`](#costfrompricedtakeoff): Bridge a live PricedTakeoff (computed in-memory by cost.price() from a party's private price book against the model's QTO quantities) into a canonical, digest-pinned detail_estimate PinnedCostReport ready for cost.reconcile().
 - [`cost.fromPricedDelta`](#costfrompriceddelta): Turn the change order lines cost.priceDelta priced into a digest-pinned PinnedCostReport (kind approved_budget or detail_estimate, as you say) for cost.checkReport and cost.reconcile.
 - [`cost.proForma`](#costproforma): A schematic development pro forma of the working model, one column per design phase (phaseCreated), 4D construction stage, building or the whole project: gross floor area by use from each floor's use tag (struct.occupancy, measured as cost.takeoff measures it), dwelling units (elements tagged development.unit_type) and parking stalls (development.parking_stalls or civil.stall_count) from the model when drawn, else from the inputs; then hard cost (per ft2/m2, per unit or per stall), soft cost, land, total development cost, gross potential rent, vacancy, EGI, opex, NOI, yield on cost, value at the cap rate, profit, margin and residual land value. `sources` says whether each count came from the model or an input; `warnings` names untagged or unmapped floors, zero areas, inputs in conflict with the model's counts, and opex, vacancy or soft cost nobody gave (the figures then include none; give 0 to mean none); `table` is a printable summary.
+- [`cost.constructionSummary`](#costconstructionsummary): Group a priced takeoff by CSI division, UniFormat system or cost code for a construction cost discussion.
+- [`cost.constructionAllowances`](#costconstructionallowances): Extend private allowances by area or by one for lump sums.
 - [`cost.price`](#costprice): Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns).
 - [`cost.priceDelta`](#costpricedelta): Price a change order's quantity lines (`+184 ft of 26 25 00`) with one party's private CostSourceDef, in memory.
 - [`cost.caseworkRuns`](#costcaseworkruns): Total length of casework (cabinet) runs, in mm: pieces that stand end to end on one line with the same depth, height and base become one run, with their element ids in order.
@@ -935,6 +937,90 @@ export default defineScript({
     });
     ctx.report("Pro forma", { header: report.table.header, rows: report.table.rows });
     ctx.report("Sources and warnings", { sources: report.sources.map((s) => s.column + " " + s.quantity + ": " + s.source), warnings: report.warnings.map((w) => w.message) });
+  },
+});
+```
+
+</details>
+
+## cost.constructionSummary
+
+Group a priced takeoff by CSI division, UniFormat system or cost code for a construction cost discussion. Returns labor, material, other and unsplit minor units, missing groups and warnings. Private to the caller. Show only reviewed results in Meet.
+
+```ts
+constructionSummary(priced: PricedTakeoff): ConstructionCostSummary
+```
+
+Topics: cost of construction, trade breakdown, labor, materials, RFP, Meet
+
+<details><summary>Example script</summary>
+
+```ts
+import { cost, defineScript } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout", reads: { all: true }, parameters: {},
+  run(ctx) {
+    const ownerParty = { kind: "owner", id: "owner-1", label: "Campus Owner" };
+    const book = {
+      id: "owner-csi",
+      party: ownerParty,
+      basis: "estimate",
+      basisLevel: "detailed_line",
+      currency: "USD",
+      effectiveDate: "2026-12-01",
+      visibility: { kind: "party_only" as const },
+      rates: () => [
+        {
+          classification: { system: "firm:csi_2018", code: "26 25 00" },
+          unitRate: { minor: 28500, currency: "USD" },
+          breakdown: { material: { minor: 18500, currency: "USD" }, labor: { hoursPerUnit: 0.45, ratePerHour: { minor: 11500, currency: "USD" }, crew: "Elec-2" } },
+          measure: "qto.length",
+          per: "ft",
+          provenance: { ownedBy: { party: "owner-1" }, source: "Owner CSI Book", date: "2026-12-01" },
+        },
+      ],
+    };
+    ctx.report("Construction cost", cost.constructionSummary(cost.price(ctx, "owner-csi", "owner-1", { sources: [book] })));
+  },
+});
+```
+
+</details>
+
+## cost.constructionAllowances
+
+Extend private allowances by area or by one for lump sums. All rates are integer minor units. Use the construction-cost example to check area first.
+
+```ts
+constructionAllowances(currency: string, quantity: number, rates: readonly ConstructionCostRow[]): ConstructionCostSummary
+```
+
+Topics: construction cost, labor, materials, budget, cost per area, sales meeting
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Supply private labor and material allowances in cents per square metre.
+import { cost, defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {
+    labor: { type: "number", label: "Labor in cents per m²", default: 0, min: 0 },
+    material: { type: "number", label: "Materials in cents per m²", default: 0, min: 0 },
+  },
+  run(ctx, { labor, material }) {
+    const { grossArea, notMeasured } = documents.designMetrics(ctx);
+    const area = grossArea.total.value;
+    if (!area || notMeasured.count || !(labor + material)) {
+      ctx.report("Check scope and enter rates before pricing", { area, unmeasured: notMeasured.count });
+      return;
+    }
+    ctx.report("Preliminary allowances", cost.constructionAllowances("USD", area, [
+      { name: "Included work", labor, material, other: 0, unsplit: 0 },
+    ]));
   },
 });
 ```

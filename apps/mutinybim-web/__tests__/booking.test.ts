@@ -19,6 +19,7 @@ function participant(base: string, origin: string, modelId: string, actor: strin
   const socket = new WebSocket(base.replace("http", "ws") + "/sync", session ? [GUEST_LINE, session] : [], {
     headers: { origin, cookie },
   });
+  let displayed: boolean | undefined;
   let arrived = false,
     present = false,
     guestSeen = false,
@@ -43,6 +44,7 @@ function participant(base: string, origin: string, modelId: string, actor: strin
     if (["welcome", "welcome_part", "play_copy"].includes(type)) arrived = true;
     if (type === "meeting") {
       present = true;
+      if (text.includes('"kind":"estimate"')) displayed = text.includes('"labor":123400');
       if (text.includes('"name":"Sam"') && text.includes('"guest":true')) guestSeen = true;
     }
   });
@@ -61,6 +63,14 @@ function participant(base: string, origin: string, modelId: string, actor: strin
       await until(() => present);
     },
     seeGuest: () => until(() => guestSeen),
+    share(show: boolean) {
+      const estimate = show ? {
+        basis: "allowances", currency: "USD", missing: 2, warnings: 0,
+        rows: [{ name: "Mechanical", labor: 123400, material: 0, other: 0, unsplit: 0 }],
+      } : null;
+      socket.send(JSON.stringify({ type: "meeting", act: { kind: "estimate", estimate } }));
+    },
+    seeEstimate: (visible: boolean) => until(() => displayed === visible),
   };
 }
 
@@ -315,6 +325,10 @@ test("hosted booking checks OAuth, organization, live revisions, double submits,
         try {
           await visitor.join();
           await host.seeGuest();
+          host.share(true);
+          await visitor.seeEstimate(true);
+          host.share(false);
+          await visitor.seeEstimate(false);
         } finally {
           visitor.close();
         }
