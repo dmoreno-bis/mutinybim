@@ -267,7 +267,7 @@ describe("Issue #950: stair landing continuity (entry and exit) and verification
     const highEntry = runCommands(baseModel, [{
       type: "set_element_placement",
       elementId: "lower-slab",
-      placement: { ...lowerSlab.placement, outline: [...lowerSlab.placement.outline], offsetMm: 25 },
+      placement: { kind: "area", levelId: lowerSlab.placement.levelId, outline: [...lowerSlab.placement.outline], vertical: lowerSlab.placement.vertical, offsetMm: 25 },
     }]);
     const elev = lintAndCoverage(highEntry, { toleranceMm: 5 });
     expect(elev.findings).toMatchObject([{
