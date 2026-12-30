@@ -4,7 +4,7 @@ import type { IdsCheckRow } from "./showcase-ids-check";
 
 export const RECORDED_IDS_CHECKS: { readonly modelId: string; readonly revision: number; readonly schema: string; readonly rows: readonly IdsCheckRow[] } = {
   "modelId": "showcase-demo",
-  "revision": 10617,
+  "revision": 10642,
   "schema": "IFC4X3_ADD2",
   "rows": [
     {
