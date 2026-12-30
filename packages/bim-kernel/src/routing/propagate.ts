@@ -797,8 +797,8 @@ export class RunPropagator {
     const seen = new Set<ElementId>();
     const queue: PortRef[] = [ref];
     while (queue.length > 0) {
-      const cur = queue.shift()!;
-      if (seen.has(cur.elementId)) continue;
+      const cur = queue.shift();
+      if (!cur || seen.has(cur.elementId)) continue;
       seen.add(cur.elementId);
       const el = this.current(cur.elementId);
       if (el.kind === "run_segment") {
