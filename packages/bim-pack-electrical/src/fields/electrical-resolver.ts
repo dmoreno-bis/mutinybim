@@ -1,6 +1,7 @@
+import { assemblyRatingKA, deviceRating } from "../calc/equipment-ratings";
 import { parseConductorSize } from "@permitzip/bim-calc";
 import { projectBranchMinimum } from "../circuiting/wire-settings";
-import { faultCurrentKA, interruptingRatingA } from "../calc/fault-current";
+import { faultCurrentKA } from "../calc/fault-current";
 import { equipmentRole } from "../connections/equipment-role";
 import { hasIncompleteLoad } from "../connections/engine";
 import { electricalLinkDesign, linkConstruction } from "../catalog/feeder-types";
@@ -338,12 +339,6 @@ function ownDistributionField(elements: Elements, part: PartInstance, info: Dist
     }
     case "spaces":
       return info?.spaces ?? null;
-    case "kaic": {
-      const rating = interruptingRatingA(elements, part);
-      if (rating !== null) return rating / 1000;
-      const text = rawParam(elements, part, "aic", "kaic", "aic_rating");
-      return typeof text === "string" ? text : null;
-    }
     default:
       return undefined;
   }
@@ -375,20 +370,24 @@ function ownField(elements: Elements, part: PartInstance, path: string, opts: Fi
       const v = rawParam(elements, part, "service");
       return out(typeof v === "string" ? v.toLowerCase() : null);
     }
-    case "rating_review":
-      return out(rawParam(elements, part, "sccr") === null ? null : "Check legacy SCCR and units");
+    case "rating_review": {
+      const issues: string[] = [];
+      if (rawParam(elements, part, "sccr") !== null) issues.push("Check legacy SCCR and units");
+      if (deviceRating(elements, part).review) issues.push("Check device interrupting rating and units");
+      return out(issues.join(". ") || null);
+    }
     case "required_sccr_ka":
     case "verified_sccr_ka": {
       // Explicitly unit-bearing fields only. Neither is evidence for a device AIC.
-      const rawValue = rawParam(elements, part, path);
-      const ka = typeof rawValue === "string" ? Number(rawValue) : rawValue;
-      if (typeof ka !== "number" || !Number.isFinite(ka) || ka <= 0) return out(null);
+      const ka = assemblyRatingKA(elements, part, path);
+      if (ka === null) return out(null);
       return out(ka, String(ka) + " kA SCCR " + (path === "required_sccr_ka" ? "required" : "verified"));
     }
     case "kaic":
     case "aic": {
-      const v = ownDistributionField(elements, part, distributionOf(elements, part), "kaic") ?? null;
-      return out(v, typeof v === "number" ? `${faultCurrentKA(v * 1000)} kAIC` : v === null ? "" : String(v));
+      const { amps, review } = deviceRating(elements, part);
+      if (amps === null) return out(null);
+      return out(amps / 1000, `${faultCurrentKA(amps)} kAIC${review ? " (verify units)" : ""}`);
     }
   }
   const info = distributionOf(elements, part);
