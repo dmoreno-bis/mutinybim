@@ -271,3 +271,22 @@ test('an uncataloged active mark seeds the dialog and counts the same feeders as
   expect(screen.getByLabelText('Breaker (A)')).toHaveValue('100')
   expect(screen.getByLabelText('Phase size')).toHaveValue('250')
 })
+
+test('an unrelated catalog edit keeps a bonding jumper separate from the neutral in the printed schedule', async () => {
+  const b = referenceDistribution()
+  const conductors = { ...type.conductors, sets: 2, neutralSize: '1', groundSize: '2', groundRole: 'ssbj' as const }
+  b.ok({ type: 'save_catalog_entry', entry: { ...type, conductors } })
+  const refresh = await open(b)
+  b.ok({ type: 'create_sheet', sheetId: 'sheet', number: 'E-1', name: 'Distribution' })
+  b.ok({ type: 'place_viewport', viewportId: 'viewport', sheetId: 'sheet', viewId: 'view', center: { x: 300, y: 250 } })
+  fireEvent.click(row('F225').getByText('Edit feeder type'))
+  expect(screen.getByLabelText('Ground role')).toHaveTextContent('SSBJ')
+  change('Ground size', '')
+  change('Ground size', '3')
+  fireEvent.click(screen.getByTestId('ft-save'))
+  refresh()
+  expect(feederTypeOf(b.head.elements, 'F225')?.conductors).toEqual({ ...conductors, groundSize: '3' })
+  const text = buildSheetSceneFor(b.head, 'sheet', { projectName: 'Sample' }).primitives.flatMap(p => p.kind === 'text' ? [p.text] : []).join(' ')
+  expect(text).toContain('#3 SSBJ')
+  expect(text).toContain('#1 N')
+})

@@ -32,13 +32,14 @@ test("a feeder keeps its explicit bonding role through schedule edits and labels
   assert.equal(set.groundRole, "ssbj");
   assert.deepEqual(edit(cell().rawValue), set);
   assert.match(conductorText(set, 3), /1-#2 SSBJ/);
-  assert.match(oneLineConductorText(set, 3), /1#2 SSBJ/);
+  assert.equal(oneLineConductorText(set, 3), "(2) SETS 3#4/0 CU, 1#1 N, 1#2 SSBJ");
   assert.equal(edit("#3", "ground").groundRole, "ssbj");
   for (const bad of ["4#4/0, #2 G", "4#4/0, #2 SSBJ, #2 EGC", "4#4/0, #2 N"]) {
     assert.equal(typeof cell().command(bad), "string");
   }
   const primary = edit("2 sets of [4#4/0, #2 EGC]");
   assert.match(conductorText(primary, 3), /1-#2 EGC/);
+  assert.equal(oneLineConductorText(primary, 3), "(2) SETS 4#4/0 CU, 1#2 EGC");
   const cleared = edit("", "ground");
   assert.equal(cleared.groundRole, undefined);
   assert.equal(cleared.groundSize, undefined);

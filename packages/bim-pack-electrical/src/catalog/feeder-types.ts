@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CONDUCTOR_MATERIALS, catalogEntryOf, catalogKey, catalogRecords, elementValues, linkAdapterId, linkDesign, serviceLinkName, type BimElement, type CatalogEntryTypeRow, type CatalogEntryUse, type ConductorSet, type ElectricalLinkDesign, type ModelState, type ServiceLink } from "@permitzip/bim-kernel";
+import { conductorSetSchema, catalogEntryOf, catalogKey, catalogRecords, elementValues, linkAdapterId, linkDesign, serviceLinkName, type BimElement, type CatalogEntryTypeRow, type CatalogEntryUse, type ConductorSet, type ElectricalLinkDesign, type ModelState, type ServiceLink } from "@permitzip/bim-kernel";
 
 /**
  * Feeder types (moved from the kernel's catalog in round 12, stored bytes
@@ -14,18 +14,10 @@ type Elements = Readonly<Record<string, BimElement>>;
 const text = (max: number) => z.string().trim().max(max);
 const key = (max: number) => z.string().trim().min(1).max(max);
 
-const conductorSchema = z.object({
-  sets: z.number().int().min(1).max(20),
-  phaseSize: key(12),
-  neutralSize: key(12).optional(),
+const conductorSchema = conductorSetSchema.safeExtend({
   /** Explicit phase-only inventory. A blank neutral size alone is inconclusive. */
   neutralCount: z.literal(0).optional(),
-  groundSize: key(12).optional(),
-  groundRole: z.enum(["egc", "ssbj"]).optional(),
-  material: z.enum(CONDUCTOR_MATERIALS),
-}).refine(c => !c.groundRole || !!c.groundSize, {
-  path: ["groundRole"], message: "A conductor role requires a ground size.",
-});
+}).strip();
 
 const raceway = z.object({
   /** "emt", "pvc40", "pvc80", or what the engineer writes ("RMC"). */

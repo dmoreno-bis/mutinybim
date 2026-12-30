@@ -81,7 +81,7 @@ export function EditCircuitDialog({ model, linkId, submit, onClose, sizing, onWi
     ? readBranchWireSettings(els).copper[breakerA] : null
   const breakerBad = breakerA !== null && (!Number.isFinite(breakerA) || breakerA <= 0)
   const useSized = sizedSet !== null && sizedSet.phaseSize === wire && sizedSet.material === material
-  const nextConductors: ConductorSet | null = wire === DEFAULT_WIRE ? null : useSized ? sizedSet : { sets: conductors?.sets ?? 1, phaseSize: wire, ...(conductors?.groundSize ? { groundSize: conductors.groundSize } : {}), ...(conductors?.neutralSize ? { neutralSize: conductors.neutralSize } : {}), material }
+  const nextConductors: ConductorSet | null = wire === DEFAULT_WIRE ? null : useSized ? sizedSet : { sets: conductors?.sets ?? 1, phaseSize: wire, ...(conductors?.groundSize ? { groundSize: conductors.groundSize, ...(conductors.groundRole && { groundRole: conductors.groundRole }) } : {}), ...(conductors?.neutralSize ? { neutralSize: conductors.neutralSize } : {}), material }
   const wireChanged = useSized ? JSON.stringify(sizedSet) !== JSON.stringify(conductors ?? null) : (conductors?.phaseSize ?? DEFAULT_WIRE) !== wire || (wire !== DEFAULT_WIRE && (conductors?.material ?? 'cu') !== material)
   const breakerChanged = breakerA !== (circuit.ratingA ?? null)
   const branchEdition = sizing?.edition ?? (sizing?.engine.rules.outsideNec ? null : undefined)
