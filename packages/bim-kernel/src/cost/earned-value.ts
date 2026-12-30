@@ -3,7 +3,7 @@ import { addMoney, multiplyMoney, zeroMoney } from "@permitzip/bim-units";
 import { installStatusOn, readInstallRecord } from "../construction/install-status";
 import { installProgressOptionsProblem, type InstallProgressProblem } from "../construction/install-progress";
 import { constructionStages, stageMembersOf } from "../construction/members";
-import { datesOf, isPlannedDate, stateAt, type PlannedStageState } from "../construction/stage-dates";
+import { datesOf, isPlannedDate, plannedTimeShareAt, stateAt, type PlannedStageState } from "../construction/stage-dates";
 import { constructionStageIdOf } from "../qto/group";
 import type { CostBasis, CostBasisLevel, CostParty, Money } from "../qto/types";
 import { elementValues, isLiveElement } from "../store";
@@ -27,7 +27,7 @@ import type { ReaderParty } from "./sources";
  * money is ever stored in the model.
  *
  * - **BAC (Budget at Completion):** priced value of every scoped stage element.
- * - **PV (Planned Value):** `BAC × plannedPercent / 100` on `on` (null for an undated stage).
+ * - **PV (Planned Value):** `BAC × unrounded planned fraction` on `on` (null for an undated stage).
  * - **EV (Earned Value):** priced value of the exact elements recorded installed or inspected on or before `on`.
  * - **SV (Schedule Variance):** `EV − PV` (negative is behind schedule; null when PV is null).
  * - **SPI (Schedule Performance Index):** `EV / PV` (under 1 is behind schedule; null when PV is null or 0).
@@ -58,7 +58,7 @@ export interface StageEarnedValue {
   readonly inspectedCount: number;
   /** Budget at completion: priced value of the stage's elements. */
   readonly bac: Money;
-  /** Planned value on `on`: `BAC × plannedPercent / 100`, or null when undated. */
+  /** Planned value on `on`: `BAC × unrounded planned fraction`, or null when undated. */
   readonly pv: Money | null;
   /** Earned value on `on`: priced value of elements recorded installed or inspected on or before `on`. */
   readonly ev: Money;
@@ -113,17 +113,6 @@ export interface EarnedValueReport {
   readonly unstagedInstalled: readonly string[];
   /** Elements whose installed status record could not be read (counted not installed). */
   readonly problems: readonly InstallProgressProblem[];
-}
-
-function dayNumber(date: string): number {
-  return Date.parse(`${date}T00:00:00Z`) / 86_400_000;
-}
-
-function plannedPercentOf(start: string, finish: string, on: string): number {
-  if (on < start) return 0;
-  if (on >= finish) return 100;
-  const span = dayNumber(finish) - dayNumber(start);
-  return Math.round(((dayNumber(on) - dayNumber(start)) / span) * 1000) / 10;
 }
 
 function sumMoney(lines: readonly PricedLine[], currency: string): Money {
@@ -182,7 +171,7 @@ export function earnedValue(
     readonly plannedStart: string | null;
     readonly plannedFinish: string | null;
     readonly plannedState: PlannedStageState | "undated";
-    readonly plannedPercent: number | null;
+    readonly progress: ReturnType<typeof plannedTimeShareAt> | null;
     readonly elementCount: number;
     readonly installedCount: number;
     readonly inspectedCount: number;
@@ -194,7 +183,7 @@ export function earnedValue(
     const kind = stage.stage.kind ?? "task";
     const dates = datesOf(stage);
     const plannedState = dates ? stateAt(dates.start, dates.finish, on) : "undated";
-    const plannedPercent = dates ? plannedPercentOf(dates.start, dates.finish, on) : null;
+    const progress = dates ? plannedTimeShareAt(dates.start, dates.finish, on) : null;
     const ids = [...(members.byStage.get(stage.id) ?? [])].filter((id) => isLiveElement(model.elements[id])).sort();
     let installedCount = 0;
     let inspectedCount = 0;
@@ -221,7 +210,7 @@ export function earnedValue(
       plannedStart: dates?.start ?? null,
       plannedFinish: dates?.finish ?? null,
       plannedState,
-      plannedPercent,
+      progress,
       elementCount: ids.length,
       installedCount,
       inspectedCount,
@@ -253,19 +242,20 @@ export function earnedValue(
   const unpricedByStage = groupByStage(planned.unpriced);
   const noRateByStage = groupByStage(planned.noRate);
 
-  const stages: StageEarnedValue[] = stageMeta.map((s) => {
+  const stages: StageEarnedValue[] = stageMeta.map(({ progress, ...s }) => {
     const plannedLines = plannedByStage.get(s.stageId) ?? [];
     const earnedLines = earnedByStage.get(s.stageId) ?? [];
     const unpriced = unpricedByStage.get(s.stageId) ?? [];
     const noRate = noRateByStage.get(s.stageId) ?? [];
     const bac = sumMoney(plannedLines, currency);
     const ev = sumMoney(earnedLines, currency);
-    const pvAmt = s.plannedPercent !== null ? multiplyMoney({ minor: bac.minor, currency: bac.currency }, s.plannedPercent / 100) : null;
+    const pvAmt = progress !== null ? multiplyMoney({ minor: bac.minor, currency: bac.currency }, progress.fraction) : null;
     const pv: Money | null = pvAmt ? { minor: pvAmt.minor, currency: pvAmt.currency } : null;
     const sv: Money | null = pv !== null ? { minor: ev.minor - pv.minor, currency } : null;
     const spi = pv !== null ? ratio3(ev.minor, pv.minor) : null;
     return {
       ...s,
+      plannedPercent: progress?.percent ?? null,
       bac,
       pv,
       ev,

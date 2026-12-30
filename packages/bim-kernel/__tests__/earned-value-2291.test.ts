@@ -85,6 +85,15 @@ function buildEarnedValueModel(): ModelState {
 }
 
 describe("earnedValue from priced installed quantities (#2291)", () => {
+  it("prices the elapsed days before rounding the displayed percentage", () => {
+    const book = makeWallRateBook();
+    const report = earnedValue(buildEarnedValueModel(), book.id, "gc-1", { on: "2027-01-02", sources: [book], stageIds: ["st-1"] });
+    // One of fourteen days on an $800 stage. Pricing the rounded 7.1% would give $56.80.
+    expect(report.stages[0]?.plannedPercent).toBe(7.1);
+    expect(report.stages[0]?.pv?.minor).toBe(5714);
+    expect(report.totals.pv?.minor).toBe(5714);
+  });
+
   it("computes exact BAC, PV, EV, SV, SPI by priced installed quantity (not element count) and reports unpriced work transparently", () => {
     const model = buildEarnedValueModel();
     const book = makeWallRateBook();
