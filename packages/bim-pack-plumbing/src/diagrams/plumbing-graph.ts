@@ -25,8 +25,12 @@ export function plumbingSystems(elements: Elements, kinds?: readonly string[]): 
   const out: MepSystem[] = [];
   for (const el of elementsOfKind(elements, "mep_system")) {
     if (el.domain !== "pipe") continue;
-    if (systemRules(el.systemKind).discipline !== "plumbing") continue;
-    if (want && !want.has(el.systemKind)) continue;
+    if (want) {
+      if (!want.has(el.systemKind)) continue;
+      if (systemRules(el.systemKind).discipline !== "plumbing" && !drainSystemKinds().has(el.systemKind)) continue;
+    } else if (systemRules(el.systemKind).discipline !== "plumbing") {
+      continue;
+    }
     out.push(el);
   }
   return out.sort((a, b) => cmp(a.name, b.name) || cmp(a.id, b.id));
