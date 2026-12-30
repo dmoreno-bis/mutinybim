@@ -3,7 +3,7 @@ import type { BatchCommand } from "../commands/batch";
 import type { ViewCommand } from "../commands/views";
 import type { Vec2 } from "../types";
 import { transformDetailDimension } from "./detail-dimensions";
-import type { NoteLeader } from "./rich-text";
+import type { NoteLeader, NoteLeaderRef } from "./rich-text";
 import { crossingsWith, curveLength, curveOf, dist, endsOf, intersect, paramOf, piecePoints, withEndMoved, type Curve } from "./detail-curves";
 import { EndIndex, type EndName } from "./detail-lines";
 import { upgradeForEdit, type MigrationStep } from "./drafting-migrations";
@@ -579,7 +579,7 @@ function planChamfer(items: readonly DrawingItem[], op: Extract<ModifyOp, { op: 
 }
 
 /** The items that follow `target` (a dimension's references, a note's leader references), with each reference remapped, or why that can't be done. */
-function remapFollowers(all: readonly DrawingItem[], target: string, remap: (ref: { readonly elementId: string; readonly anchor: string; readonly index?: number }) => { readonly elementId: string; readonly anchor: string; readonly index?: number } | string): ModifyStep[] | string {
+function remapFollowers(all: readonly DrawingItem[], target: string, remap: (ref: NoteLeaderRef) => NoteLeaderRef | string): ModifyStep[] | string {
   const steps: ModifyStep[] = [];
   for (const f of all) {
     if (f.deleted || f.id === target) continue;
