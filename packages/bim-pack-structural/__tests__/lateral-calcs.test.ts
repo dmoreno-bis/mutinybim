@@ -284,8 +284,8 @@ describe("struct.shear_wall_unit_shear", () => {
       hold_down_cap_kip: s(5.0),
       load_basis: "ASD",
       segments: [
-        { id: "SW-1", length_ft: 8, height_ft: 10, dead_load_plf: 500 },
-        { id: "SW-2", length_ft: 16, height_ft: 10, dead_load_plf: 500 },
+        { id: "SW-1", length_ft: 8, height_ft: 10, dead_load_plf: 500, uplift_plf: s(0), hold_down_arm_ft: s(8) },
+        { id: "SW-2", length_ft: 16, height_ft: 10, dead_load_plf: 500, uplift_plf: s(0), hold_down_arm_ft: s(16) },
       ],
     });
     expect([val(r, "total_length"), unitOf(r, "total_length")]).toEqual([24, "ft"]);
@@ -305,6 +305,42 @@ describe("struct.shear_wall_unit_shear", () => {
     expect(r.citations.some((c) => c.detail === "γ_D = 0.6" && c.clause === SRC)).toBe(true);
     expect(r.issues.some((i) => i.severity === "info" && i.message === SHEAR_WALL_INPUTS_NOTE)).toBe(true);
     expect(r.issues.filter((i) => i.severity === "warning")).toEqual([]);
+  });
+
+  it("uses sourced uplift and an inset anchor, including on the printed block", () => {
+    const seg = { id: "SW-A", length_ft: 8, height_ft: 10, dead_load_plf: 500, uplift_plf: s(100), hold_down_arm_ft: s(7) };
+    const inputs = { story_shear_kip: 4, dead_load_factor: s(0.6), load_basis: "ASD", segments: [seg] };
+    const calc = "struct.shear_wall_unit_shear";
+    const r = run(calc, inputs);
+    expect(val(r, "seg_1_aspect_ratio")).toBe(1.25);
+    expect(val(r, "seg_1_uplift_moment")).toBe(3.2);
+    expect(val(r, "seg_1_hold_down_tension")).toBe(4.8);
+    for (const bad of [{ uplift_plf: 100 }, { uplift_plf: s(-1) }, { hold_down_arm_ft: s(0) }, { hold_down_arm_ft: s(8.01) }]) {
+      expect(refused(calc, { ...inputs, segments: [{ ...seg, ...bad }] })).toContain(Object.keys(bad)[0]!);
+    }
+    const spec = shearWallUnitShearSheetSpec({ options: { story_shear_kip: 4, dead_load_factor: 0.6, dead_load_factor_source: SRC, segment_1: JSON.stringify(seg) } });
+    if ("refused" in spec) throw new Error(spec.refused);
+    const ev = evaluateCalcSheet({ elements: {} }, spec, { tables: { table: () => null }, limits: {} });
+    if ("refused" in ev) throw new Error(ev.refused);
+    const text = renderCalcSheet(spec, ev).text;
+    for (const item of ["h/L", "1.2500", "4.80", "3.200", "Uplift 100 plf", "Arm 7 ft"]) expect(text).toContain(item);
+  });
+
+  it("requires justification for unusually large stabilizing credits before comparing hold-down capacity", () => {
+    const calc = "struct.shear_wall_unit_shear";
+    const inputs = { story_shear_kip: 4, hold_down_cap_kip: s(5),
+      segments: [{ id: "SW-A", length_ft: 8, height_ft: 10, dead_load_plf: 500, uplift_plf: s(100), hold_down_arm_ft: s(7) }] };
+    for (const [load_basis, limit] of [["ASD", 0.6], ["LRFD", 0.9]] as const) {
+      const at = run(calc, { ...inputs, load_basis, dead_load_factor: s(limit) });
+      expect(val(at, "max_hold_down_utilization")).not.toBeNull();
+      const high = { ...inputs, load_basis, dead_load_factor: s(1.2) };
+      const warning = run(calc, high);
+      expect(warning.issues.some(i => i.severity === "warning" && i.message.includes("VERIFY DEAD LOAD"))).toBe(true);
+      expect(val(warning, "seg_1_hold_down_utilization")).toBeNull();
+      expect(val(warning, "max_hold_down_utilization")).toBeNull();
+      const custom = run(calc, { ...high, dead_load_justification: "Synthetic project combination C3" });
+      expect(val(custom, "max_hold_down_utilization")).toBeCloseTo((40 + 3.2 - 19.2) / 7 / 5, 3);
+    }
   });
 
   it("clamps net hold-down tension cleanly to 0 when resisting dead-load moment exceeds overturning", () => {
@@ -327,6 +363,9 @@ describe("struct.shear_wall_unit_shear", () => {
     expect(val(r, "unit_shear")).toBe(600);
     expect(val(r, "seg_1_resisting_moment")).toBeNull();
     expect(val(r, "seg_1_hold_down_tension")).toBe(7.2);
+    expect(val(r, "seg_1_uplift_moment")).toBeNull();
+    expect(r.issues.some(i => i.message.includes("uplift_plf"))).toBe(true);
+    expect(r.issues.some(i => i.message.includes("hold_down_arm_ft"))).toBe(true);
     expect(val(r, "seg_1_shear_utilization")).toBeNull();
     expect(val(r, "seg_1_hold_down_utilization")).toBeNull();
     expect(val(r, "max_shear_utilization")).toBeNull();
