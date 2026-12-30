@@ -5576,8 +5576,12 @@ export interface ScriptPullRequest {
   commits?: { revision: number; actorName: string; actorKind: "agent" | "human" | "system"; committedAt: string; summary: string; elementCount: number }[];
   earlierCommits?: boolean;
   reviewers: (ScriptPullPerson & { state: "pending" | "approved" | "changes_requested" })[];
+  /** When true, checks is null. Read again later for the results. */
+  checksRunning?: boolean;
   checks: { checked?: number; removed?: number; scope?: { model: "source"; baseRevision: number; targetRevision: number }; revision: number; complete: boolean; total: number; words: string;
     counts: { error: number; warning: number; info: number };
+    /** Each ran flag records whether the check ran. Only coverage notes from checks that ran are included. */
+    checks?: MergeProposalChecks["checks"];
     top: { check: string; severity: string; rule: string; message: string; elementIds: string[]; sheet?: string; level?: string }[];
   } | null;
   threads: { id: string; anchor?: ScriptPullAnchor & { label?: string }; resolved: boolean; comments: ScriptPullCommentView[] }[];
@@ -5588,7 +5592,7 @@ export interface BranchProposeMergeSpec { readonly summary?: string }
 /** branches.approveMerge: approval-gated hosted branch merge execution into Main or the branch's parent. branch defaults to the current branch (never "main"). proposalId optionally pins an open proposal or pull request. note is recorded on the approval and merge history. */
 export interface BranchApproveMergeSpec { readonly branch?: string; readonly proposalId?: string; readonly note?: string }
 export interface MergeCheckCounts { readonly error: number; readonly warning: number; readonly info: number }
-/** ran: false when the check couldn't run (note says why). */
+/** ran is false when the check couldn't run. A note can explain a failure or a coverage limit. */
 export interface MergeCheckSummary extends MergeCheckCounts { readonly ran: boolean; readonly note?: string }
 /** check: "clash" (coordination lint), "validation" (model invariants, routing zones) or "sheet" (Print Proof). rule: the lint rule id, validation code or Print Proof kind. */
 export interface MergeCheckFinding { readonly check: "clash" | "validation" | "sheet"; readonly rule: string; readonly severity: "error" | "warning" | "info"; readonly message: string; readonly elementIds: readonly string[]; readonly sheet?: string; readonly level?: string }
