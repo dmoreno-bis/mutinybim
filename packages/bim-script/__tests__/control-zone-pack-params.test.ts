@@ -135,7 +135,7 @@ describe("equipment.controlZone pack-parameter fallback and downstream electrica
     const slice = sliceModel(model, script.manifest.reads, [], features);
     const result = await runScript(script, { slice, values: {}, scriptHash: "ctrl-refusal" });
     if (result.kind !== "edits") throw new Error("Expected the recovery edit");
-    expect(result.batches.flatMap(batch => batch.type === "batch_edits" ? batch.commands : [batch])).toEqual([
+    expect(result.batches.flatMap(batch => batch.commands)).toEqual([
       { type: "create_level", levelId: "L2", name: "Level 2", elevationMm: 3600 },
     ]);
   });
