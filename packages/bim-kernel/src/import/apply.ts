@@ -13,7 +13,8 @@ import { validateModel } from "../validate";
 import { isProjectAssetRecord } from "../materials/project";
 import { peerReads } from "../elements/feature";
 import { ROUTING_PIPE_HEADINGS_FEATURE } from "../routing/types";
-import { COLUMNS_HEAD_CUT_FEATURE, WALLS_CUTS_FEATURE } from "../contract-features";
+import { BEAMS_END_CUTS_FEATURE, COLUMNS_HEAD_CUT_FEATURE, WALLS_CUTS_FEATURE } from "../contract-features";
+import { hasBeamEndCuts } from "../elements/beam-prism";
 import { CONSTRUCTION_STAGES_FEATURE } from "../qto/types";
 
 /**
@@ -56,6 +57,9 @@ function importPolicyRefusal(r: BimElement): { code: "invalid_value" | "unsuppor
   }
   if (r.kind === "construction_stage" && !peerReads(CONSTRUCTION_STAGES_FEATURE)) {
     return { code: "unsupported_geometry", message: "This model server does not store construction stages yet. Nothing changed.", elementIds: [r.id] };
+  }
+  if (r.kind === "beam" && hasBeamEndCuts(r) && !peerReads(BEAMS_END_CUTS_FEATURE)) {
+    return { code: "unsupported_geometry", message: "This model server does not store beam plan end cuts yet. Nothing changed.", elementIds: [r.id] };
   }
   if (r.kind !== "mep_system" || r.design?.pipe?.planHeadings === undefined) return undefined;
   if (r.domain !== "pipe" || (r.design.pipe.planHeadings !== "any" && r.design.pipe.planHeadings !== null)) {
