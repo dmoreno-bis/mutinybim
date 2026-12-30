@@ -224,7 +224,7 @@ export function resolveUnderlayFrame(elements: Elements, underlay: DrawingUnderl
 /** Map a point in source units `(sx, sy, sz?)` through `frame` + `cal` into 3D model millimetres. */
 export function underlayPointToModel3d(frame: ResolvedUnderlayFrame, cal: UnderlayCalibration, p: Vec2, zSource = 0): RunPoint {
   const du = (p.x - cal.sourceOrigin.x) * cal.mmPerUnit;
-  const dv = (p.y - cal.sourceOrigin.y) * cal.mmPerUnit;
+  const dv = (p.y - cal.sourceOrigin.y) * (cal.mmPerUnitY ?? cal.mmPerUnit);
   const dw = zSource * cal.mmPerUnit;
   return {
     x: frame.origin.x + frame.uAxis.x * du + frame.vAxis.x * dv + frame.normal.x * dw,
