@@ -1879,3 +1879,70 @@ For the connected assistant workflow, use [showcase-release](../../docs/CONNECT-
 An unlisted public link works for anyone who has it. Copy the iframe into an HTTPS page. The Mutiny gallery and the organization portfolio are separate opt-ins. Company credit requires a current owner or manager of a shared organization. A portfolio site can fetch `/api/showcases?organization=<organization UUID>` without credentials and optionally pass a project slug in `slug`. The general gallery uses `/api/showcases`. Both return at most 24 releases, newest first. Build links from the app origin and `/showcase/<id>`. Check authority by organization ID, never by name. Withdrawal retires the URL, including its PDF and shape routes. It cannot recall downloaded copies.
 
 Back up `showcases.sqlite` on the same persistent volume as the single web authority. It holds immutable compressed guest scenes and their shape bytes. The chosen PDF remains in the existing file store, pinned by file ID, revision and content hash. The limits are 32 snapshots and 256 MiB per owner, 64 MiB per walk with shapes, 96 MiB of raw scene JSON and 1 GiB of snapshot payload per installation. Replicated hosts need shared release storage before enabling these routes.
+
+## Scheduled project meetings
+
+Run this on the same single web authority and persistent data volume as the
+project, with the editor enabled. Enable the Google Calendar API and create
+a Google OAuth web application. Register the exact external origin followed
+by `/meet/google/callback` as an authorized redirect URI. Use HTTPS outside
+localhost. Set these server secrets before starting the web app.
+
+| Variable | Purpose |
+| --- | --- |
+| `MUTINYBIM_GOOGLE_CALENDAR_ID` | OAuth web client ID |
+| `MUTINYBIM_GOOGLE_CALENDAR_SECRET` | Its client secret |
+| `MUTINYBIM_WEB_LINK_KEY` | A stable random secret of at least 32 characters. Use the existing value if linked hosts are already configured. |
+
+An operator may need Google verification for a public OAuth app. During
+testing, add the host to the test users. Google sign-in alone gives no
+calendar access. Each host goes to **Meet → Meeting settings and links**,
+connects Google Calendar, and grants free/busy and owned-event permissions.
+This integration queries the primary calendar and creates a primary-calendar
+event with the visitor as an attendee. Google sends the invitation.
+Disconnect removes the stored credential. To withdraw the Google grant
+itself, also remove it from the Google account's third-party connections.
+
+Organization owners and admins open **Organizations → Meeting defaults and
+branding**. Set a name, accent color, logo or photo, time zone, weekly
+windows, days off, duration, start interval, buffers, minimum notice,
+booking horizon and daily limit. Add several ranges to split a day.
+Hosts can override the whole weekly policy in their own settings. A link
+can override the duration alone. Working hours use the host's clock,
+including daylight saving. Guests see slots in their own selected zone.
+The daily limit counts bookings made here, across all of the host's links.
+A missing connection or an error reading busy times closes availability.
+
+As the model owner, choose **Generate meeting link** in Meet or in the
+project's invitation panel. The latter uses the current branch. Select
+an organization, title and duration. Enable **Show a live 3D preview**
+only if everyone with the address may see future guest-visible changes.
+Copy the address when shown. The owner can revoke the link under Meet.
+The address lasts 90 days. Revocation closes its appointment lobbies too.
+Booking and appointment secrets travel after the hash and in POST bodies.
+Keep these addresses private. Never record request bodies or OAuth codes
+in proxy logs.
+
+The optional tour uses the guest projection of the current model and its
+approved mesh files. Open pages check for a change every 30 seconds.
+A visitor can pause, switch views or walk without reserving a time.
+The automatic interior camera needs a visible floor or room. The same
+size limits as a showcase apply. Recipients can retain what they receive.
+Neither the booking link nor its tour admits anyone to a call.
+
+The host opens the Google event's Mutiny Meet address while signed in and
+starts the meeting. The guest uses that same address, enters a display
+name and joins only while the host is present, from five minutes before
+the appointment until its end. Treat this as a bearer invitation. Guest
+names are self-entered. Use a dedicated project or branch for meetings
+that need to be isolated from other participants in a project room.
+
+The server keeps schedules, hashed link secrets, encrypted refresh tokens
+and time reservations in `bookings.sqlite` beside the other web records.
+Back it up with the web data. Use the linked-host key rotation procedure.
+There is no independent multi-writer deployment. The server serializes
+reservations by host and rechecks Google at confirmation. Google does not
+provide an atomic free/busy-and-insert operation against other writers.
+Changing or deleting a Google event outside Mutiny does not move or cancel
+the local reservation. For a withdrawn invitation, revoke its booking
+link as well. Existing appointments on that link will need new invitations.

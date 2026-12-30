@@ -9612,6 +9612,14 @@ export default defineScript({
     topics: ["rendering", "realistic", "photorealistic", "hdri", "exr", "csm", "shadow", "shadows", "cascaded shadows", "sky", "sun", "3d view", "camera", "perspective", "presentation", "atmosphere", "lighting", "exposure"],
   },
   {
+    name: "rendering.meetingLink",
+    summary: "Generate or revoke a Mutiny Meet project booking link on hosted Main. Connect Google Calendar in Meet settings first. Supply a fresh requestId UUID, title, optional organization UUID and duration in minutes. With preview true, anyone with the URL sees the current guest projection and future changes. The owner approves each action. Save the returned address immediately. Revoke by id. See meeting-link.",
+    signature: 'meetingLink(ctx: ScriptContext, request: Extract<ShowcaseRequest, { action: "meetingLink" | "revokeMeetingLink" }>): void',
+    example: layout(`    rendering.meetingLink(ctx, {action:"meetingLink", requestId:"7ef38c44-d75e-48a1-b845-e41e931ef970", title:"Project review", preview:true});`, "{}"),
+    topics: ["meeting link", "scheduling", "booking", "Mutiny Meet", "Google Calendar", "RFP", "meeting preview", "appointment", "availability", "revoke meeting link"],
+    searchPhrases: ["generate meeting link", "schedule project meeting", "book a meeting", "booking link", "meeting links", "calendar invitation", "live 3D preview", "revoke meeting link"],
+  },
+  {
     name: "rendering.showcaseRelease",
     summary: "On hosted Main, the owner can inspect status, save a private snapshot, publish or unpublish it. Use one request per layout script. Save with a fresh requestId UUID (reuse for retries), title and optional description, organization UUID, project slug and same-revision PDF file id. Publish with the release id and explicit consent. Set listed for the Mutiny homepage and portfolio for the credited company feed independently. Both false still makes a public embed. Withdraw with the release id and current public link UUID. Preview saves nothing. Apply only after checking the release, drawings and destinations. See the showcase-release example for each step.",
     signature: "showcaseRelease(ctx: ScriptContext, request: ShowcaseRequest): void",
@@ -11095,6 +11103,7 @@ const authoredRecipes = defineRecipes([
       "rendering.walkMap",
       "rendering.walkthroughPreset",
       "rendering.showcaseSnapshot",
+      "rendering.meetingLink",
       "rendering.showcaseRelease",
       "rendering.exportGlbSummary",
     ],

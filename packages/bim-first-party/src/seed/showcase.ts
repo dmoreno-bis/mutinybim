@@ -10295,7 +10295,7 @@ function buildShowcase(modelId: string): ModelState {
         { runs: [{ text: "WALK TOGETHER", bold: true }] },
         { runs: [{ text: "The corner map shows your floor and facing arrow. Initials mark others sharing the walk on this branch. Arrows by initials mean upstairs or downstairs. Walk together toggles sharing outside meetings. Esc exits." }] },
         { runs: [{ text: "GUESTS", bold: true }] },
-        { runs: [{ text: "In the hosted editor, choose Meet, then Invite guests, and send the link. Guests type a name and need no account. They walk, open doors, drive, play and talk with everyone else." }] },
+        { runs: [{ text: "In Meet, choose Invite guests for a walk now. For later, use Generate meeting link. A live preview lets guests explore the latest building while choosing a time." }] },
         { runs: [{ text: "TRY A TAP", bold: true }] },
         { runs: [{ text: "Run the walk-water script in an empty model. In Walk, face the tap and press E. Watch the stream narrow and splash. Press E again or wait 20 seconds for it to stop." }] },
         { runs: [{ text: "WALK PROFILE", bold: true }] },

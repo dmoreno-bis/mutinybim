@@ -860,7 +860,9 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         // A matching save or publication already exists. Reading it again
         // after a lost response needs no second approval and cannot mutate.
         if ((request.action === "save" && preview.id) || (request.action === "publish" && preview.link)) return preview;
-        const summary = request.action === "publish" ? "Make this walk and its included drawings public"
+        const summary = request.action === "meetingLink" ? "Create a 90-day meeting booking link"
+          : request.action === "revokeMeetingLink" ? "Close this meeting link and its appointment lobbies"
+          : request.action === "publish" ? "Make this walk and its included drawings public"
           : request.action === "withdraw" ? "Disable the public walk, drawings, embed and listings"
           : "Save a private showcase snapshot";
         const reasons = [
@@ -869,6 +871,12 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
           ...(preview.description ? ["Description: " + JSON.stringify(preview.description)] : []),
           ...(preview.slug ? ["Project slug: " + JSON.stringify(preview.slug)] : []),
         ];
+        if (request.action === "meetingLink") reasons.unshift(
+          "Anyone with the URL can see the project name and book a time on your calendar. Your assistant receives the URL.",
+          request.preview ? "Share the current guest view and future changes with everyone who has this link." : "No preview.",
+          "Duration in minutes: " + (request.duration ?? "inherited"),
+        );
+        if (request.action === "revokeMeetingLink") reasons.unshift("Link: " + request.id);
         if (request.action === "publish") reasons.unshift(
           "Anyone with the link can open or embed this release. Confirm you have permission to publish it.",
           `Mutiny BIM homepage: ${request.listed ? "Yes" : "No"} · Company portfolio: ${request.portfolio ? "Yes" : "No"}`,
