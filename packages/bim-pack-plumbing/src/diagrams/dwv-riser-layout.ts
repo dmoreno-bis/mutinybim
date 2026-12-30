@@ -1332,7 +1332,7 @@ export function layoutDwvRiser(roots: readonly DiagramNode[], levels: readonly R
       }
     }
 
-    originX = sewerExitX + (opts.compact ? 32 : 48);
+    originX = sewerExitX + 48;
   }
 
   const extentX = Math.max(originX, LEFT + 110);
