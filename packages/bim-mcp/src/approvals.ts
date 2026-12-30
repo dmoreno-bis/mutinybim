@@ -58,8 +58,10 @@ export interface ApprovalProposal {
   readonly previewBinding?: string;
   /** Existing approval gate retry binding for an exact, staged model action. */
   readonly reviewedActionReceipt?: string;
-  /** Publication to a shared review requires the signed-in person's confirmation on the host. */
+  /** Shared review publication asks unless a verified grant covers this review's source branch. */
   readonly pullComment?: true;
+  /** Source from the host's writable review, never from the comment or its attachment. */
+  readonly pullSourceBranchId?: string;
   /** The checked attachment to show the person before publishing it. */
   readonly pullPicture?: ReviewPicture;
   /**
@@ -130,7 +132,8 @@ export function branchRuleApplies(proposal: ApprovalProposal): boolean {
   const on = proposal.modelId ? parseBranchModelId(proposal.modelId) : null;
   return !!on && grant?.approvals === "none" && grant.projectId === proposal.projectId &&
     grant.baseModelId === on.baseModelId && grant.branchId === on.branchId &&
-    !proposal.changesBranchApprovals && !proposal.approvesBranchMerge && !proposal.confirmsQuestionDecision && !proposal.pullComment && !proposal.reviewedActionReceipt && !proposal.exportDetails?.length;
+    (!proposal.pullComment || proposal.pullSourceBranchId === on.branchId) &&
+    !proposal.changesBranchApprovals && !proposal.approvesBranchMerge && !proposal.confirmsQuestionDecision && !proposal.reviewedActionReceipt && !proposal.exportDetails?.length;
 }
 
 /** Routine coordination actions allowed without extra human prompts under Main's coordination policy (#2793). */
