@@ -2770,6 +2770,13 @@ export default defineScript({
     topics: ["metal deck", "steel deck", "bare deck", "roof deck", "canopy", "1.5B", "3PLN", "Vulcraft", "gauge", "span direction", "load path", "struct.metal_deck", "structure"],
   },
   {
+    name: "structural.steelJoist",
+    summary: "Place one open-web steel joist or joist girder for coordination. Returns a beam id. Give the top line and offsets as for building.beam, a mark, envelope width and depth. Total and live gravity loads are uniform line loads (plf) for a joist or forces per panel point (kip) for a girder. Schedule struct.steel_joist by struct.joist_total and struct.joist_live or struct.joist_girder by struct.panel_total and struct.panel_live. Clash checks use the full envelope. Takeoff gives length and count only. Loads are schedule data only. No section selection, webs, seats, connections or capacity checks.",
+    topics: ["open web steel joist", "joist girder", "SJI", "bar joist", "OWSJ", "steel roof joist", "joist loads", "panel point load", "coordination envelope", "steel joists"],
+    signature: "steelJoist(ctx: ScriptContext, spec: SteelJoistSpec): string",
+    example: kitExampleSource("open-web-steel-joists"),
+  },
+  {
     name: "structural.metalDeckChecks",
     summary: "Each metal deck (or those named) against the values entered on it: its self-weight, superimposed dead and live load against the allowable load, and its greatest span between supports against the maximum span. Each result is `ok`, `over` or `not_checked` with the reason; a missing value or source is `not_checked`, never a pass. Wind uplift and diaphragm shear are never checked. Include beams and slabs in the script's reads.",
     signature: "metalDeckChecks(ctx: ScriptContext, deckIds?: string | readonly string[]): MetalDeckCheck[]",
@@ -2983,10 +2990,10 @@ export default defineScript({
   },
   {
     name: "building.footing",
-    summary: "A concrete pad footing (`struct.footing_pad`) centered at `at` below `level` with `width`, `depth`, `thickness`, and `mark`; `classId: \"struct.pile_cap\"` makes it a pile cap (IfcFooting PILE_CAP) to stand on `building.pile` piles, and needs a `thickness` (only a pad has a default, 18 in.). The pad, continuous footing and pile cap schedules list types. Set `struct.fnd_mark` in `values` to choose a matching schedule design including its bars. A missing, ambiguous or incompatible mark falls back to matching the stated design without adding reinforcement. For loads on individual supports use the Footing and Pile Cap Schedule (`struct:schedule_template:footing_schedule`). Its loads stay blank until a modeled column bears on the footing. Check bearing before using the reactions. `outline` (instead of width and depth) is a simple polygon footprint, concave allowed (an L, a notch): 3 or more corners relative to `at` in the footing's frame; crossing, repeated or zero-area outlines are refused in words. Area and volume use the exact polygon. Returns its id.",
+    summary: "A concrete pad footing (`struct.footing_pad`) centered at `at` below `level` with `width`, `depth`, `thickness`, and `mark`; `classId: \"struct.pile_cap\"` makes it a pile cap (IfcFooting PILE_CAP) to stand on `building.pile` piles, and needs a `thickness` (only a pad has a default, 18 in.). For a continuous strip footing, give `classId: \"struct.footing\"` and a thickness. One plan dimension can reach 1 km, the other 100 m. The pad, continuous footing and pile cap schedules list types. Set `struct.fnd_mark` in `values` to choose a matching schedule design including its bars. A missing, ambiguous or incompatible mark falls back to matching the stated design without adding reinforcement. For loads on individual supports use the Footing and Pile Cap Schedule (`struct:schedule_template:footing_schedule`). Its loads stay blank until a modeled column bears on the footing. Check bearing before using the reactions. `outline` (instead of width and depth) is a simple polygon footprint, concave allowed (an L, a notch): 3 or more corners relative to `at` in the footing's frame; crossing, repeated or zero-area outlines are refused in words. Area and volume use the exact polygon. Returns its id.",
     signature: "footing(ctx: ScriptContext, spec: { readonly level: string; readonly at: PlanPoint; readonly width?: Measure; readonly depth?: Measure; readonly outline?: readonly PlanPoint[]; readonly thickness?: Measure; readonly rotationDeg?: number; readonly baseOffset?: Measure; readonly mark?: string; readonly label?: string; readonly typeId?: string; readonly classId?: string; readonly material?: string; readonly values?: Readonly<Record<string, number | string | boolean>>; readonly id?: string }): string",
     example: layout(`    building.footing(ctx, { level: "L1", at: { x: units.ft(16), y: units.ft(12) }, width: units.ft(5), depth: units.ft(5), thickness: units.in(18), mark: "F1A" });`),
-    topics: ["footing", "foundation", "pad footing", "pile cap", "footing loads", "footing schedule", "concrete", "structure"],
+    topics: ["footing", "foundation", "pad footing", "strip footing", "continuous footing", "long footing", "pile cap", "footing loads", "footing schedule", "concrete", "structure"],
   },
   {
     name: "building.foundationType",
@@ -3567,10 +3574,11 @@ export default defineScript({
   },
   {
     name: "building.sectionalDoor",
-    summary: "Create a sectional door and return its id. Edit the type to change panels, track, lift or operator on doors without overrides. Older doors may have copies. Clear their matching overrides with null to inherit. Verify the fixed clearance zones against manufacturer data after edits.",
+    summary: "Create a sectional door and return its id. For a manual dock door use liftType: \"vertical_lift\", operator: \"manual\" and trackSize: units.in(3). Side selects the inside face. The leaf rises straight up without a horizontal return, trolley or bend. Only standard and high lift require trackRadiusIn. Edit the type to change panels, track, lift or operator on doors without overrides. Older doors may have copies. Clear their matching overrides with null to inherit. Verify the fixed clearance zones against manufacturer data after edits.",
     signature: "sectionalDoor(ctx: ScriptContext, spec: SectionalDoorSpec): string",
     example: layout(`${WALLS}\n    const door = building.sectionalDoor(ctx, { wall: walls.element(1), along: units.ft(8), width: units.ft(10), height: units.ft(8), mark: "OH-1", trackRadiusIn: 15, liftType: "high_lift", highLift: units.in(18), sections: 6, operator: "jackshaft", operatorSide: "right" });`),
-    topics: ["sectional door", "overhead door", "garage door", "high lift", "headroom", "backroom", "sideroom", "operator service"],
+    searchPhrases: ["manual dock door", "vertical lift sectional door", "manual overhead door", "straight vertical tracks"],
+    topics: ["sectional door", "vertical lift", "manual", "dock door", "overhead door", "garage door", "high lift", "headroom", "backroom", "sideroom", "operator service"],
   },
   {
     name: "building.overheadDoor",
@@ -9201,7 +9209,7 @@ export default defineScript({
   },
   {
     name: "pullRequests.comment",
-    summary: "Start a discussion on one model pull request. Set reads.pullRequests to its id. Supply a body and optionally an element, view, sheet or revision anchor at the reviewed branch head. A person confirms each assistant post. Use one action per script without edits. The body supports Markdown. To attach a plan crop, detail or 3D render, provide image.alt (1–240 characters) and image.dataUrl (a PNG or JPEG data URI up to 160,000 characters, 4 megapixels and 4,096 pixels per side).",
+    summary: "Start a discussion on one model pull request. Set reads.pullRequests to its id. Supply a body and optionally an element, view, sheet or revision anchor at the reviewed branch head. For unattended posts, run on the review’s own development branch and check lands_without_approval. Main always asks. Use one action per script without edits. The body supports Markdown. To attach a plan crop, detail or 3D render, provide image.alt (1–240 characters) and image.dataUrl (a PNG or JPEG data URI up to 160,000 characters, 4 megapixels and 4,096 pixels per side).",
     signature: "comment(ctx: ScriptContext, spec: { image?: { alt: string; dataUrl: string }; body: string; anchor?: ScriptPullAnchor }): void",
     example: pullLayout(`    const pr = pullRequests.get(ctx);
     if (pr?.canComment) pullRequests.comment(ctx, { body: "Please check the clearance at the door." });
@@ -9211,7 +9219,7 @@ export default defineScript({
   },
   {
     name: "pullRequests.reply",
-    summary: "Reply as the assistant to one open thread in the model pull request named by reads.pullRequests. Use the thread id from pullRequests.get. The person confirms the reply. The body supports Markdown. To attach a plan crop, detail or 3D render, provide image.alt (1–240 characters) and image.dataUrl (a PNG or JPEG data URI up to 160,000 characters, 4 megapixels and 4,096 pixels per side).",
+    summary: "Reply as the assistant to one open thread in the model pull request named by reads.pullRequests. Use the thread id from pullRequests.get. For unattended posts, run on the review’s own development branch and check lands_without_approval. Main always asks. The body supports Markdown. To attach a plan crop, detail or 3D render, provide image.alt (1–240 characters) and image.dataUrl (a PNG or JPEG data URI up to 160,000 characters, 4 megapixels and 4,096 pixels per side).",
     signature: "reply(ctx: ScriptContext, spec: { image?: { alt: string; dataUrl: string }; threadId: string; body: string }): void",
     example: pullLayout(`    const pr = pullRequests.get(ctx);
     const thread = pr?.threads.find(t => !t.resolved);
@@ -9222,7 +9230,7 @@ export default defineScript({
   },
   {
     name: "pullRequests.finding",
-    summary: "Record a finding as an assistant comment anchored to the reviewed revision or an element, view or sheet. Use the pull request id in reads.pullRequests and its branchHead as revision. The person confirms the post. Findings do not change automated checks or review decisions. The body supports Markdown. To attach a plan crop, detail or 3D render, provide image.alt (1–240 characters) and image.dataUrl (a PNG or JPEG data URI up to 160,000 characters, 4 megapixels and 4,096 pixels per side).",
+    summary: "Record a finding as an assistant comment anchored to the reviewed revision or an element, view or sheet. Use the pull request id in reads.pullRequests and its branchHead as revision. For unattended posts, run on the review’s own development branch and check lands_without_approval. Main always asks. Findings do not change automated checks or review decisions. The body supports Markdown. To attach a plan crop, detail or 3D render, provide image.alt (1–240 characters) and image.dataUrl (a PNG or JPEG data URI up to 160,000 characters, 4 megapixels and 4,096 pixels per side).",
     signature: "finding(ctx: ScriptContext, spec: { image?: { alt: string; dataUrl: string }; anchor: ScriptPullAnchor; body: string }): void",
     example: pullLayout(`    const pr = pullRequests.get(ctx);
     if (pr?.canComment) pullRequests.finding(ctx, { anchor: { kind: "revision", id: String(pr.branchHead), revision: pr.branchHead }, body: "The return path needs coordination." });
@@ -9274,7 +9282,7 @@ export default defineScript({
   },
   {
     name: "branches.setApprovals",
-    summary: "A model manager sets this rule on Main with human approval. `each_step` (default) asks for every step. Choosing `none` allows all authorized editors’ agents to apply edits, deletes, rebases and merges into the active development branch unattended. Only verified open development branches qualify. Check `lands_without_approval` in the preview. Main, sign-offs, locks, library writes, exports, proposals to Main and closing a branch still require approval. Read the rule on Main with `branches.approvals(ctx)`.",
+    summary: "A model manager sets this rule on Main with human approval. `each_step` (default) asks for every step. Choosing `none` allows all authorized editors’ agents to apply edits, deletes, rebases and merges into the active development branch unattended. This covers comments, replies and findings with pictures on that branch’s own pull requests. Requests for review still ask. Only verified open development branches qualify. Check `lands_without_approval` in the preview. Main, sign-offs, locks, library writes, exports, proposals to Main and closing a branch still require approval. Read the rule on Main with `branches.approvals(ctx)`.",
     signature: "setApprovals(ctx: ScriptContext, spec: BranchApprovalsSpec): void",
     example: layout(`    // On Main, as the model's owner: allow unattended edits on eligible development branches.\n    branches.setApprovals(ctx, { approvals: "none" });\n    ctx.label("Allow unattended work on eligible development branches");`, "{}"),
     searchPhrases: ["approval on branches", "no approval on branch", "yolo branch", "protected branch", "branch protection", "stop asking for approval on branch", "turn off branch approvals", "approve every step on branches"],
@@ -9708,6 +9716,13 @@ export default defineScript({
     signature: "showcaseSnapshot(ctx: ScriptContext): { revision: number, startViewId: string | null, records: number, shapes: number, omitted: { kinds: Readonly<Record<string, number>>, fileParts: number, pictures: number, sounds: number, lamps: number }, sceneJson: string }",
     example: layout(`    const { revision, records, shapes, startViewId, omitted } = rendering.showcaseSnapshot(ctx);\n    ctx.report("Private walk preview", { revision, records, shapes, startViewId, omitted });`, "{ all: true }"),
     topics: ["showcase", "snapshot", "public walkthrough", "embed", "portfolio", "release", "guest-start", "publish", "drawings"],
+  },
+  {
+    name: "rendering.walkStart",
+    summary: "Preview where Walk starts and which way it faces in the whole building. Place 0 is the central spot. Try 0 through 15 for the usual entry positions. Returns the room or floor id, elevation and plan points at and toward in millimetres, or null without a room or slab. Checks the standard body width against the outline. Furniture, view crops and saved cameras are outside this preview. Needs reads: { all: true }.",
+    signature: "walkStart(ctx: ScriptContext, place?: number): RenderingWalkStart | null",
+    example: kitExampleSource("walk-map"),
+    topics: ["walk start", "starting position", "walk direction", "walk heading", "walk entry", "walk together", "walkthrough"],
   },
   {
     name: "rendering.walkMap",
@@ -11190,6 +11205,7 @@ const authoredRecipes = defineRecipes([
       "rendering.setSiteContext",
       "rendering.realisticView",
       "rendering.walkMap",
+      "rendering.walkStart",
       "rendering.walkthroughPreset",
       "rendering.showcaseSnapshot",
       "rendering.showcaseRelease",

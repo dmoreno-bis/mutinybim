@@ -4,6 +4,7 @@
 
 Copy and adapt a script to build, export or check a model.
 
+<<<<<<< HEAD
 ## Engineering ontology graph query and wall change impact
 
 Runs a bounded read-only engineering ontology change-impact query (`checks.changeImpact`, `checks.ontologyGraph`, `checks.ontologySchema`) returning portable `mutinybim.ontology-graph/1` JSON with traversal paths, model/branch/revision, recorded vs derived provenance rules, evidence references, affected openings, runs, systems, zones, spaces, candidate requirements, questions, decisions, sheets, coverage, and truncation. Runs offline on a synthetic fixture when started on an empty model, or read-only against an existing model such as Showcase (`--showcase`).
@@ -156,6 +157,46 @@ export default defineScript({
       })),
       evidenceCount: result.evidence.length,
     });
+  },
+});
+```
+
+## Open-web steel joists and joist girders
+
+Places a 40 ft open-web joist and a 30 ft joist girder. Schedules the specified total and live loads per foot and per panel point. The rectangular envelopes reserve space for coordination.
+
+Run it: `npm run example -- open-web-steel-joists`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/open-web-steel-joists.ts`](../../packages/bim-script/examples/open-web-steel-joists.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Two coordination envelopes. All loads and dimensions are synthetic. */
+import { building, defineScript, documents, structural, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["beam", "view", "element_type", "opening", "room"] },
+  run(ctx) {
+    const level = building.level(ctx, { name: "Example joist roof", elevation: units.ft(25) });
+    const at = (x: number, y: number) => ({ x: units.ft(850 + x), y: units.ft(710 + y) });
+    const girder = structural.steelJoist(ctx, {
+      level, role: "girder", mark: "JG-1", from: at(0, 0), to: at(30, 0),
+      width: units.in(12), depth: units.in(36),
+      totalLoad: units.of("force", 8, "kip"), liveLoad: units.of("force", 3, "kip"),
+    });
+    const joist = structural.steelJoist(ctx, {
+      level, role: "joist", mark: "J-1", from: at(15, 0), to: at(15, 40),
+      width: units.in(6), depth: units.in(24), startOffset: units.in(24),
+      totalLoad: units.of("line_load", 400, "plf"), liveLoad: units.of("line_load", 150, "plf"),
+    });
+    const name = "Example open-web steel joists";
+    documents.schedule(ctx, {
+      name, classes: ["struct.steel_joist", "struct.joist_girder"],
+      columns: ["mark", "depth", "qto.length", "struct.joist_total", "struct.joist_live", "struct.panel_total", "struct.panel_live"],
+      sort: ["mark"],
+    });
+    ctx.report("Specified gravity loads", { joist, girder, rows: documents.scheduleRows(ctx, name).rows.map(r => r.cells) });
+    ctx.note({ publicNote: "Show a joist and girder as clearance envelopes. Loads are stated for coordination only." });
+    ctx.label("Open-web steel joists and specified loads");
   },
 });
 ```
@@ -16727,7 +16768,7 @@ export default defineScript({
 
 ## Floor plan on the Walk minimap
 
-Reports the floor, bounds and number of outlines and wall runs at a chosen height in the building.
+Reports two default Walk starts and headings, plus the floor, bounds and number of outlines and wall runs at a chosen height.
 
 Run it: `npm run example -- walk-map --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/walk-map.ts`](../../packages/bim-script/examples/walk-map.ts).
 
@@ -16743,6 +16784,7 @@ export default defineScript({
     height: { type: "number", default: 0, label: "Elevation at your feet above project zero (m)" },
   },
   run(ctx, { height }) {
+    ctx.report("Whole-building Walk starts (mm)", [0, 1].map(place => rendering.walkStart(ctx, place)));
     const plan = rendering.walkMap(ctx, units.m(height));
     ctx.report("Walk map", plan ? {
       floor: plan.name, elevationMm: plan.elevationMm, boundsMm: plan.bounds,
@@ -21506,7 +21548,7 @@ export default defineScript({
 
 ## High-lift sectional door clearance
 
-A synthetic 15 in high-lift door with six panels, fixed clearance zones and a 2860 mm duct that ends 70 mm inside each rail while entering headroom by 200 mm.
+A manual vertical-lift dock door with straight 3 in tracks and a 15 in high-lift door with six panels, fixed clearance zones and a 2860 mm duct that ends 70 mm inside each rail while entering headroom by 200 mm.
 
 Run it: `npm run example -- sectional-door`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/sectional-door.ts`](../../packages/bim-script/examples/sectional-door.ts).
 
@@ -21548,6 +21590,13 @@ export default defineScript({
       operator: "jackshaft",
       operatorSide: "right",
     });
+    // The inside face is the left side of the wall from start to end.
+    const manual = building.sectionalDoor(ctx, {
+      id: "dock-door-vertical", wall, along: units.mm(2000), side: 1,
+      width: units.mm(2400), height: units.mm(2100), sections: 5, mark: "OH-3",
+      liftType: "vertical_lift", trackSize: units.in(3), operator: "manual",
+    });
+    ctx.report("Manual vertical lift", manual);
     const duct = routes.rect(units.mm(600), units.mm(400));
     routes.along(ctx, {
       id: "duct-overhead-door",
@@ -21564,7 +21613,7 @@ export default defineScript({
     });
     ctx.report("High-lift headroom check", checks.clashReport(ctx, { ids: [door], types: ["clearance"], scope: "touched", detail: "full" }));
     ctx.note({ publicNote: `Sectional door ${door} carries fixed high-lift clearance zones for lint review.` });
-    ctx.label("High-lift sectional door clearances");
+    ctx.label("High-lift and manual vertical-lift doors");
   },
 });
 ```
@@ -31673,7 +31722,7 @@ export default defineScript({
 
 ## Branch approval rule
 
-Reports whether agent work on this model's branches asks a person at each step (step "inspect"), or, for the model's owner on Main, sets it (step "set"): "none" lets ordinary edits, branch-to-branch merges and rebases on a branch land without a per-step approval; "each_step" asks, as on Main. Main always asks.
+Reports whether agent work on this model's branches asks a person at each step (step "inspect"), or, for the model's owner on Main, sets it (step "set"): "none" lets edits, branch-to-branch merges, rebases and comments on the branch’s own pull requests land without a per-step approval; "each_step" asks, as on Main. Main always asks.
 
 Run it: `npm run example -- branch-approval-rule`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/branch-approval-rule.ts`](../../packages/bim-script/examples/branch-approval-rule.ts).
 
@@ -32288,7 +32337,7 @@ export default defineScript({
 
 ## Review a hosted model pull request
 
-List visible requests, inspect checks and discussion, list which elements and fields conflict with the target, or preview a comment, reply, finding or request for human review. The host records the assistant alongside the account holder after confirmation.
+List visible requests, inspect checks and discussion, list which elements and fields conflict with the target, or preview a comment, reply, finding or request for human review. Check lands_without_approval on the review’s own branch. The host records the assistant alongside the account holder.
 
 Run it: `npm run example -- model-pull-requests`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/model-pull-requests.ts`](../../packages/bim-script/examples/model-pull-requests.ts).
 
@@ -32297,7 +32346,10 @@ Run it: `npm run example -- model-pull-requests`, or paste it to an assistant co
  * Inspect model pull requests on a hosted model. The first run lists visible
  * requests. Replace true in reads with one returned id (in quotes) to open
  * its discussion with the discussion step. Choose one optional publication step after reading it.
- * A person confirms the exact post in MutinyBIM. No step approves a review,
+ * Run on the review’s own branch for unattended work. Check lands_without_approval
+ * before applying. Main and requests for review still ask. For a screenshot, pass
+ * image with alt text and a PNG or JPEG dataUrl alongside body in the comment,
+ * reply or finding below. No step approves a review,
  * changes the reviewers, edits the model or merges a branch.
  *
  * The inspect step includes destination merge roles when available. An
