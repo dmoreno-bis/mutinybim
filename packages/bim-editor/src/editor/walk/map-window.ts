@@ -49,23 +49,31 @@ const NEARBY_MM = 22000
 // On a compact site, separate buildings only across a gap wider than a
 // nearby view. Keep adjoining floor panels and small slab seams together.
 function siteBands(floors: WalkMapFloor['floors']) {
-  const boxes = floors.map(points => ({ points, bounds: boxOf(points) }))
-  const bands = (min: 'minX' | 'minY', max: 'maxX' | 'maxY') => {
-    const byFloor = new Map<typeof floors[number], { low: number; high: number }>()
-    let band: { low: number; high: number } | undefined
-    for (const { points, bounds } of boxes.sort((a, b) => a.bounds[min] - b.bounds[min])) {
-      if (!band || bounds[min] - band.high > NEARBY_MM) band = { low: bounds[min], high: bounds[max] }
-      else band.high = Math.max(band.high, bounds[max])
-      byFloor.set(points, band)
+  const boxes = floors.filter(points => points.length >= 3).map(points => ({ points, bounds: boxOf(points), x: 0, y: 0 }))
+  for (const [axis, min, max] of [['x', 'minX', 'maxX'], ['y', 'minY', 'maxY']] as const) {
+    let band = 0, high = -Infinity
+    for (const box of boxes.sort((a, b) => a.bounds[min] - b.bounds[min])) {
+      if (box.bounds[min] - high > NEARBY_MM) band++
+      box[axis] = band
+      high = Math.max(high, box.bounds[max])
     }
-    return { byFloor, split: new Set(byFloor.values()).size > 1 }
   }
-  const x = bands('minX', 'maxX'), y = bands('minY', 'maxY')
-  if (!x.split && !y.split) return undefined
-  return (points: typeof floors[number]) => {
-    const across = x.byFloor.get(points), along = y.byFloor.get(points)
-    return across && along && { minX: across.low, maxX: across.high, minY: along.low, maxY: along.high }
+  // A longer neighbor can share one band. Only slabs sharing both
+  // bands contribute to the occupied building's extent.
+  const groups = new Map<string, typeof boxes>()
+  for (const box of boxes) {
+    const key = box.x + ',' + box.y
+    const group = groups.get(key) ?? []
+    group.push(box)
+    groups.set(key, group)
   }
+  if (groups.size < 2) return undefined
+  const byFloor = new Map<typeof floors[number], Bounds>()
+  for (const group of groups.values()) {
+    const bounds = boxOf(group.flatMap(({ bounds: b }) => [{ x: b.minX, y: b.minY }, { x: b.maxX, y: b.maxY }]))
+    for (const box of group) byFloor.set(box.points, bounds)
+  }
+  return byFloor
 }
 
 export function mapIndex(plan: WalkMapFloor | null) {
@@ -75,7 +83,7 @@ export function mapIndex(plan: WalkMapFloor | null) {
   const slab = index(plan && (large || band) ? plan.floors : [], false)
   return (at: Vec2) => {
     const here = slab(at)
-    const building = here && band ? band(here.points) : here?.bounds
+    const building = here && band ? band.get(here.points) : here?.bounds
     return { room: room(at)?.points, building: building ?? plan?.bounds }
   }
 }

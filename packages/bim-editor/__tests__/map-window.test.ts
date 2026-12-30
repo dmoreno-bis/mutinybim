@@ -84,3 +84,17 @@ test('Fit building isolates a second building across a small courtyard without h
   // Adjacent floor panels in the same building still fit together.
   expect(mapIndex({ ...plan, floors: [slab(0), slab(12000)], bounds: { ...site, maxX: 24000 } })({ x: 100, y: 100 }).building?.maxX).toBe(24000)
 })
+
+test.each([false, true])('a longer neighboring building does not extend the fitted footprint (rotated %s)', rotated => {
+  const point = (x: number, y: number) => rotated ? { x: y, y: x } : { x, y }
+  const panel = (x: number, height: number) => [point(x, 0), point(x + 12000, 0), point(x + 12000, height), point(x, height)]
+  const site = { minX: 0, minY: 0, maxX: 80000, maxY: 80000 }
+  const floors = [panel(12000, 8000), panel(68000, 80000), panel(0, 8000)]
+  const locate = mapIndex({ bounds: site, name: 'Ground', elevationMm: 0, floors, walls: [], rooms: [] })
+  const here = point(1200, 3000)
+  const fit = mapWindow(here, locate(here).building, site, 'building')
+  expect(fit.project(point(12000, 4000))).toEqual({ x: 0, y: 0 })
+  expect(fit.scale * Math.hypot(24000, 8000)).toBeCloseTo(180)
+  expect(locate(point(18000, 2000)).building).toEqual(locate(here).building)
+  expect(locate(point(45000, 2000)).building).toBe(site)
+})
