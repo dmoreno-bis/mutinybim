@@ -9,6 +9,7 @@ import { EndIndex, type EndName } from "./detail-lines";
 import { upgradeForEdit, type MigrationStep } from "./drafting-migrations";
 import { leadersOf, noteHasRefs } from "./anchor-resolution";
 import type { AnchorRef } from "./annotations";
+import { drawingItemAnchor } from "./drawing-item-anchor";
 import { derivedId } from "../derived-id";
 import { DETAIL_GROUP_MAX_LENGTH } from "../ids";
 
@@ -639,11 +640,9 @@ function planSplit(it: DrawingItem, c: Curve, op: Extract<ModifyOp, { op: "split
   const secondId = derivedId(`${idPrefix}-${it.id}`);
   const last = it.points.length - 1;
   const followers = remapFollowers(all, it.id, (ref) => {
-    // As in anchorInView, end, mid and center take precedence over a stored point index.
-    if (ref.anchor === "end") return { ...ref, elementId: secondId };
-    if (ref.anchor === "center" && it.shape === "arc") return ref;
-    if (ref.anchor === "mid" || ref.anchor === "center") return `Something follows the middle of this ${it.shape}, and a split leaves no middle to follow. Detach it first (detach_drawing_item_references), or have it follow an end.`;
-    return ref.index === last && last > 0 ? { ...ref, elementId: secondId } : ref;
+    const target = drawingItemAnchor(it, ref);
+    if (target === "midpoint") return `Something follows the middle of this ${it.shape}, and a split leaves no middle to follow. Detach it first (detach_drawing_item_references), or have it follow an end.`;
+    return target === last && last > 0 ? { ...ref, elementId: secondId } : ref;
   });
   if (typeof followers === "string") return { ok: false, reason: followers };
   const summary = op.op === "split_gap" ? `Split the ${it.shape} with a ${Math.round(op.gap)} gap` : op.to ? `Split the ${it.shape} and delete the piece between` : `Split the ${it.shape}`;
