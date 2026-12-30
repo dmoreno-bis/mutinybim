@@ -91,7 +91,7 @@ const UnitCase = Extension.create<{ size: number }>({
                   style: 'padding-left:' + indent + '!important;text-indent:calc(-1 * ' + indent + ')!important',
                 }))
                 found.push(Decoration.inline(pos + 1 + column.length, pos + 1 + column.body, {
-                  style: 'font-size:0;letter-spacing:0',
+                  style: 'font-size:0;letter-spacing:0;tab-size:0',
                 }))
                 found.push(Decoration.inline(pos + column.body, pos + 1 + column.body, {
                   style: 'padding-right:' + gap,

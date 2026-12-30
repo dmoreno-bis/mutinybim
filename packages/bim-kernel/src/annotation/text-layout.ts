@@ -1,5 +1,5 @@
 import { isDrawingSubject } from "../disciplines/registry";
-import { drawingText, layoutCharacters } from "./drawing-caps";
+import { drawingText, layoutCharacters, measuringCapitals } from "./drawing-caps";
 import { NOTE_FONT_CODEPOINTS, NOTE_FONT_FACES } from "./font-metrics.generated";
 import { numericGlyphFallback } from "./glyph-fallback";
 import { DEFAULT_NOTE_SIZE_MM, LINE_BREAK, sameStyle, type NoteAlign, type NoteParagraph, type NoteRun } from "./rich-text";
@@ -194,6 +194,25 @@ interface StyledRun {
 }
 
 type Token = { readonly kind: "word" | "space"; readonly glyphs: Glyph[]; readonly width: number } | { readonly kind: "break" };
+
+/** Reflow reuses advances when only the box width, alignment or line spacing
+ * changes. Keep one entry per live run list. Check the actual text and glyph
+ * metrics too, so a mutable editor draft or a capitals change cannot go stale. */
+const advances = new WeakMap<readonly NoteRun[], {
+  capitals: boolean; text: string[]; styles: readonly StyledRun[]; tokens: Token[];
+}>();
+
+function measuredTokens(runs: readonly NoteRun[], styles: readonly StyledRun[]): Token[] {
+  const cached = advances.get(runs);
+  const capitals = measuringCapitals();
+  if (cached && cached.capitals === capitals && cached.text.length === runs.length &&
+      runs.every((run, i) => cached.text[i] === run.text && cached.styles[i]?.face === styles[i]?.face && cached.styles[i]?.em === styles[i]?.em)) {
+    return cached.tokens;
+  }
+  const tokens = tokenize(runs.map((r, run) => ({ run, text: r.text })), styles);
+  advances.set(runs, { capitals, text: runs.map(r => r.text), styles, tokens });
+  return tokens;
+}
 
 function tokenize(text: { run: number; text: string }[], styles: readonly StyledRun[]): Token[] {
   const tokens: Token[] = [];
@@ -400,10 +419,7 @@ export function layoutNote(paragraphs: readonly NoteParagraph[], opts: LayoutOpt
     const indent = column?.indent ?? paragraphIndent(paragraph, noteSize);
     const avail = Math.max(width - indent, 0);
     const align: NoteAlign = paragraph.align ?? "left";
-    const split = tokenize(
-      paragraph.runs.map((r, run) => ({ run, text: r.text })),
-      styles,
-    );
+    const split = measuredTokens(paragraph.runs, styles);
     const first = split[0];
     const prefix = column?.length && first?.kind === "word" && split[1]?.kind === "space" ? first.glyphs : [];
     const body = prefix.length ? split.slice(2) : split;

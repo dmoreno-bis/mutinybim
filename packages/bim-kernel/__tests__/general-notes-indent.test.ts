@@ -4,7 +4,8 @@ import { DISCIPLINE_POINT } from "../src/disciplines/types";
 import { contribute, definePack, PackSet, withPackSet } from "../src/packs";
 import { layoutNote } from "../src/annotation/text-layout";
 import { layoutDraft, textBlockMaskRect, textExtent } from "../src/annotation/text-note";
-import type { NoteParagraph } from "../src/annotation/rich-text";
+import { withDrawingCapitals } from "../src/annotation/drawing-caps";
+import { noteContentProblem, type NoteParagraph } from "../src/annotation/rich-text";
 
 const heading: NoteParagraph = { runs: [{ text: "ELECTRICAL GENERAL NOTES", bold: true, underline: true }], align: "center" };
 const body = "Coordinate all equipment clearances and locations with the owner before installation.";
@@ -119,4 +120,26 @@ test("drawing subjects come from the active discipline registry, with no cross-m
     assert.equal(indent("REFER TO"), 0);
   });
   assert.equal(indent("Elevator shafts"), 0);
+});
+
+test("tabbed notes survive authoring and reflow invalidates only width-independent glyph metrics", () => {
+  const runs = [{ text: "17.\tCoordinate equipment", bold: false }];
+  const paragraphs = [heading, { runs }];
+  const render = (width: number, size: number) => {
+    const options = { width, height: null, size };
+    const live = layoutNote(paragraphs, options);
+    assert.deepEqual(live, layoutNote(structuredClone(paragraphs), options));
+    assert.equal(live.lines.find(l => l.paragraph === 1)?.pieces.at(-1)?.text.includes("\t"), false);
+    return live;
+  };
+  assert.equal(noteContentProblem(paragraphs), null);
+  assert(noteContentProblem([{ runs: [{ text: "A. 😀" }] }]));
+  render(65, 2.38);
+  render(34, 2.38);
+  runs[0]!.bold = true;
+  render(34, 2.38);
+  runs[0]!.text = "B.\tSmaller";
+  render(34, 3);
+  withDrawingCapitals(false, () => render(34, 3));
+  assert.equal(runs[0]?.text, "B.\tSmaller");
 });
