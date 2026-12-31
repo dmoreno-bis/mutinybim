@@ -96,7 +96,8 @@ export const DEFAULT_ROUTE: RouteChoices = {
 }
 
 /** What the Route tool opens on in a metric model: the sizes and height made there, not 14"x10" converted (355.6x254). */
-const METRIC_START: Partial<RouteChoices> = {
+const METRIC_START: RouteChoices = {
+  ...DEFAULT_ROUTE,
   widthIn: String(350 / MM_PER_IN),
   heightIn: String(250 / MM_PER_IN),
   diameterIn: String(200 / MM_PER_IN),
@@ -105,9 +106,15 @@ const METRIC_START: Partial<RouteChoices> = {
 
 /** The choices for a model in `units`: those still on the standard start take that unit system's; anything the person set or saved stays. */
 export function routeStartIn(c: RouteChoices, units: UnitSystem): RouteChoices {
-  const [from, to] = units === 'metric' ? [DEFAULT_ROUTE, METRIC_START] : [METRIC_START, DEFAULT_ROUTE]
-  const patch = (['widthIn', 'heightIn', 'diameterIn', 'elevationFt'] as const).filter((k) => c[k] === from[k]).map((k) => [k, to[k]] as const)
-  return patch.length === 0 ? c : { ...c, ...Object.fromEntries(patch) }
+  // Only untouched starting choices follow a change of units. A copied duct,
+  // typed size or saved default may happen to be exactly 14 inches or 350 mm.
+  if (c !== DEFAULT_ROUTE && c !== METRIC_START) return c
+  return units === 'metric' ? METRIC_START : DEFAULT_ROUTE
+}
+
+/** A missing or unreadable height must never arm a run at elevation zero. */
+export function routeHeightFt(c: RouteChoices): number {
+  return c.elevationFt.trim() === '' ? NaN : Number(c.elevationFt)
 }
 
 /** Elbow families the library makes for this route's domain and shape. */
@@ -197,6 +204,7 @@ export interface ExistingSystem {
 
 /** The size the choices describe, or the plain reason they don't describe one. */
 export function routeSize(c: RouteChoices, units: UnitSystem = 'imperial'): RunSize | string {
+  if (!Number.isFinite(routeHeightFt(c))) return units === 'metric' ? 'Give the route height in millimetres.' : 'Give the route height in feet.'
   const inUnits = units === 'metric' ? 'in millimetres' : 'in inches'
   const n = (s: string) => Number(s)
   const mm = (inches: number) => Math.round(inches * MM_PER_IN * 1000) / 1000

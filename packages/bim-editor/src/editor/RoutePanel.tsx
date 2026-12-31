@@ -444,7 +444,7 @@ export function RoutePanel({ choices, units = DEFAULT_UNIT_SYSTEM, onChange, sys
       <FieldDescription>
         Click (or press and drag) from a connector, an open end, a run or a point; click or drag to each next point; click a connector or run to finish there. Enter finishes at the last point, Esc cancels. O then click offsets around what is in the way.
       </FieldDescription>
-      <Button size="sm" variant="outline" onClick={onFinish} disabled={finishBlocked !== null} title={finishBlocked ?? undefined} data-testid="route-finish">
+      <Button size="sm" variant="outline" onClick={onFinish} disabled={finishBlocked !== null || typeof size === 'string'} title={finishBlocked ?? undefined} data-testid="route-finish">
         <Check data-icon="inline-start" />
         {pointCount > 0 ? `Finish here (${pointCount} point${pointCount === 1 ? '' : 's'})` : 'Finish here'}
       </Button>

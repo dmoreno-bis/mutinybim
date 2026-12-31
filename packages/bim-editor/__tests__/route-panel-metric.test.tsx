@@ -81,3 +81,26 @@ it('copying a 400x200 duct keeps it 400x200', () => {
   expect(routeSize(like)).toEqual({ shape: 'rect', width: 400, height: 200 })
   expect(Number(like.elevationFt) * 304.8).toBeCloseTo(2450, 3)
 })
+
+it('blocks an unreadable route height without confusing it with an explicit zero', () => {
+  open({}, 'metric')
+  const height = screen.getByTestId('route-elevation')
+  for (const text of ['wrong', '', ' ']) {
+    fireEvent.change(height, { target: { value: text } })
+    expect(routeSize(latest, 'metric')).toBe('Give the route height in millimetres.')
+    expect(screen.getByRole('alert').textContent).toBe('Give the route height in millimetres.')
+    expect(screen.getByTestId<HTMLButtonElement>('route-finish').disabled).toBe(true)
+  }
+  fireEvent.change(height, { target: { value: '0' } })
+  expect(latest.elevationFt).toBe('0')
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(routeSize(latest, 'metric')).toEqual({ shape: 'rect', width: 350, height: 250 })
+  expect(typeof routeSize({ ...DEFAULT_ROUTE, elevationFt: ' ' })).toBe('string')
+})
+
+it('unit changes keep explicit sizes even when they equal a starting value', () => {
+  const saved = { ...DEFAULT_ROUTE, widthIn: '14', heightIn: '9' }
+  expect(routeStartIn(saved, 'metric')).toEqual(saved)
+  const copied = { ...routeStartIn(DEFAULT_ROUTE, 'metric') }
+  expect(routeStartIn(copied, 'imperial')).toEqual(copied)
+})
